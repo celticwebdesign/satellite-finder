@@ -24,7 +24,8 @@ footer { padding: 4px 4px 0; }
 .grow { flex: 1; margin: 0; flex-wrap: nowrap; }
 input[type=search] { flex: 1; min-width: 0; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px; min-height: 44px; }
 input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }
-#chart { display: block; width: 100%; max-width: 420px; aspect-ratio: 1; margin: 6px auto; }
+#chart { cursor: pointer; touch-action: manipulation; display: block; width: 100%; max-width: 420px; aspect-ratio: 1; margin: 6px auto; }
+.pick { text-align: center; min-height: 5.8em; margin: 4px 0 8px; } .pick .sub { display: block; color: var(--muted); }
 .legend { text-align: center; }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 4px 0 10px; vertical-align: middle; }
 .dot.vis { background: var(--vis); } .dot.lit { background: var(--lit); } .dot.dim { background: var(--dim); }
@@ -32,6 +33,7 @@ input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); f
 .list li { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
 .list li:first-child { border-top: 0; }
 .list button { all: unset; cursor: pointer; display: flex; justify-content: space-between; gap: 10px; width: 100%; }
+.list button[aria-pressed=true] .name { color: var(--accent); }
 .list .name { font-weight: 600; }
 .list .sub { display: block; font-size: .82rem; color: var(--muted); }
 .list .right { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }

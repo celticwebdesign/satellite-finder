@@ -1,6 +1,6 @@
 /* Sat Finder: point the phone at the sky, see the satellites; plus a sky chart and the next visible passes. */
 import * as sat from './vendor/satellite/index.js';
-import * as S from './sky.js?v=3';
+import * as S from './sky.js?v=4';
 import * as L from './launches.js?v=1';
 
 const $ = (s) => document.querySelector(s);
@@ -147,10 +147,11 @@ function renderMain() {
     ? 'The sky is too bright to see satellites now. Best within two hours of dusk or dawn, when satellites are still sunlit.'
     : `${up.filter((x) => x.status === 'vis').length} sunlit satellites up now. Those in Earth’s shadow are dark.`;
   drawChart();
+  renderPick();
   $('#upCount').textContent = `(${up.length})`;
-  $('#upList').innerHTML = up.slice(0, 30).map((x) => `<li><button type="button" data-id="${x.s.id}">
+  $('#upList').innerHTML = up.slice(0, 30).map((x) => `<li><button type="button" data-id="${x.s.id}" aria-pressed="${x.s.id === st.selected}">
       <span><span class="name">${esc(x.s.name)}</span>${x.status === 'vis' ? '<span class="tag vis">visible</span>' : ''}
-      <span class="sub">${x.status === 'dim' ? 'in Earth’s shadow' : x.status === 'lit' ? 'sunlit, sky too bright' : 'sunlit'} · ${km(x.height)} up · ${km(x.range)} away</span></span>
+      <span class="sub">${lightText(x)} · ${km(x.height)} up · ${km(x.range)} away</span></span>
       <span class="right">${S.compass(x.az)}<span class="sub">${Math.round(x.el)}° up</span></span></button></li>`).join('')
     || '<li class="muted">Nothing from the list above the horizon right now.</li>';
   if (st.passes) {
@@ -162,9 +163,25 @@ function renderMain() {
   }
 }
 
+const lightText = (x) => (x.status === 'dim' ? 'in Earth’s shadow' : x.status === 'lit' ? 'sunlit, sky too bright' : 'sunlit');
+
+/** Pick a satellite (from the map or the list); picking the same one again clears it. */
+function select(id) { st.selected = id === st.selected ? null : id; renderMain(); }
+
+/** The line under the map about the picked satellite. */
+function renderPick() {
+  const x = st.now.find((n) => n.s.id === st.selected && n.el > 0), s = x ? x.s : st.sats.find((n) => n.id === st.selected);
+  $('#pick').innerHTML = x ? `<b>${esc(s.name)}</b> · ${Math.round(x.el)}° up in the ${S.compass(x.az)}
+      <span class="sub">${lightText(x)} · ${km(x.height)} up · ${km(x.range)} away</span>
+      <span class="sub">To find it, tap “Point at the sky” and follow the yellow arrow.</span>`
+    : s ? `<b>${esc(s.name)}</b> <span class="muted">has gone below the horizon.</span>`
+      : '<span class="muted">Tap a dot to see which satellite it is.</span>';
+}
+
+let chartDots = []; // where each dot was last drawn, for taps
 function drawChart() {
   const c = $('#chart'), g = c.getContext('2d'), W = c.width, cx = W / 2, cy = W / 2, r = W / 2 - 34;
-  g.clearRect(0, 0, W, W);
+  g.clearRect(0, 0, W, W); chartDots = [];
   g.fillStyle = st.sun && st.sun.el > -6 ? '#16264a' : '#070b18';
   g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.fill();
   g.strokeStyle = '#2a3658'; g.lineWidth = 1.5;
@@ -188,8 +205,15 @@ function drawChart() {
   for (const x of [...st.now].reverse()) {
     if (x.el < 0) continue;
     const p = S.chartXY(x.az, x.el, cx, cy, r), big = PASS_IDS[x.s.id] || x.s.id === st.selected;
+    chartDots.push({ ...p, id: x.s.id });
     g.fillStyle = col[x.status]; g.beginPath(); g.arc(p.x, p.y, big ? 9 : 5, 0, 2 * Math.PI); g.fill();
-    if (big) { g.fillStyle = '#fff'; g.font = '600 20px system-ui'; g.textAlign = 'left'; g.fillText(PASS_IDS[x.s.id] || x.s.name, p.x + 12, p.y); }
+    if (x.s.id === st.selected) { g.strokeStyle = '#ffd34d'; g.lineWidth = 3; g.beginPath(); g.arc(p.x, p.y, 16, 0, 2 * Math.PI); g.stroke(); }
+    if (big) {
+      const name = PASS_IDS[x.s.id] || x.s.name, gap = x.s.id === st.selected ? 22 : 12;
+      g.fillStyle = '#fff'; g.font = '600 20px system-ui';
+      const flip = p.x + gap + g.measureText(name).width > W - 4; // no room on the right
+      g.textAlign = flip ? 'right' : 'left'; g.fillText(name, p.x + (flip ? -gap : gap), p.y);
+    }
   }
 }
 
@@ -400,7 +424,12 @@ async function boot() {
   $('#grpRecent').addEventListener('change', async (e) => { store.set('recent', e.target.checked); $('#dataNote').textContent = 'Loading…'; await loadSats(); refresh(false); });
   $('#upList').addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-id]'); if (!btn) return;
-    st.selected = +btn.dataset.id === st.selected ? null : +btn.dataset.id; renderMain();
+    select(+btn.dataset.id);
+  });
+  $('#chart').addEventListener('click', (e) => {
+    const box = e.currentTarget.getBoundingClientRect(), k = e.currentTarget.width / box.width;
+    const hit = S.nearestPoint(chartDots, (e.clientX - box.left) * k, (e.clientY - box.top) * k, 24 * k); // a fingertip's reach
+    if (hit) select(hit.id);
   });
   if (!st.loc) {
     try { if ((await navigator.permissions.query({ name: 'geolocation' })).state === 'granted') useGps(); } catch { /* ask on a tap instead */ }

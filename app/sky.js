@@ -127,6 +127,13 @@ export function chartXY(az, el, cx, cy, r) {
   return { x: cx - d * Math.sin(a), y: cy - d * Math.cos(a) };
 }
 
+/** The point nearest to (x, y), if any is within reach. Points are { x, y, ... }. */
+export function nearestPoint(points, x, y, reach) {
+  let best = null, d = reach;
+  for (const p of points) { const h = Math.hypot(p.x - x, p.y - y); if (h <= d) { d = h; best = p; } }
+  return best;
+}
+
 export function compass(az) {
   const names = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
   return names[Math.round(((az % 360) + 360) % 360 / 22.5) % 16];

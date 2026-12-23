@@ -168,6 +168,13 @@ test('sky chart: zenith in the centre, north at the top, east on the left', () =
   const e = S.chartXY(90, 0, 100, 100, 80); near(e.x, 20);
 });
 
+test('a tap picks the nearest dot within reach, or nothing', () => {
+  const dots = [{ x: 10, y: 10, id: 1 }, { x: 30, y: 10, id: 2 }];
+  assert.equal(S.nearestPoint(dots, 22, 12, 24).id, 2);
+  assert.equal(S.nearestPoint(dots, 12, 12, 24).id, 1);
+  assert.equal(S.nearestPoint(dots, 90, 90, 24), null);
+});
+
 test('compass names', () => {
   assert.equal(S.compass(0), 'N'); assert.equal(S.compass(359), 'N'); assert.equal(S.compass(100), 'E'); assert.equal(S.compass(225), 'SW');
 });
