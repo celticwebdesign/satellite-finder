@@ -17,6 +17,7 @@ while you can actually see them (sunlit satellite, dark sky).
   corrects them towards true north, so satellites don't wiggle. Tested in `tests/sky.test.mjs`.
 - **Sky map:** tap a dot (or a name in the list) to pick a satellite: it's ringed, its details show under the map, a dotted
   line shows its next 10 minutes, and the camera view's yellow arrow points to it. Tap it again to clear.
+- **Camera view:** tap a dot (or put the ring over it) to see what it is; tapping also shows its photo.
 - **Photos:** picking a satellite shows a picture of it, or of its type (most of the list is used rocket stages, so those show
   the rocket). They're small copies from Wikimedia Commons, bundled in `app/photos/` with credits in `app/data/photos.json`,
   so no other site learns what you tap. Rebuild or add more with `python3 tools/build_photos.py` (macOS).

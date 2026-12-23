@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="styles.css?v=4">
+<link rel="stylesheet" href="styles.css?v=5">
 </head>
 <body>
 <!-- Camera view: live video with satellites drawn over it -->
@@ -23,7 +23,11 @@
     <span id="aimText" class="chip mono"></span>
     <button id="camSettings" class="chip" type="button" aria-label="Adjust">⚙︎</button>
   </div>
-  <div id="camCard" class="hud bottom card" aria-live="polite"></div>
+  <div id="camCard" class="hud bottom card">
+    <button id="camClose" class="chip" type="button" aria-label="Close" hidden>✕</button>
+    <div id="camText"></div>
+    <figure id="camPhoto" class="small" hidden></figure>
+  </div>
   <div id="calib" class="hud calib card" hidden>
     <label>Compass nudge <output id="nudgeOut">0°</output>
       <input id="nudge" type="range" min="-30" max="30" step="1" value="0"></label>
@@ -91,6 +95,6 @@
   </footer>
 </main>
 
-<script type="module" src="app.js?v=7"></script>
+<script type="module" src="app.js?v=8"></script>
 </body>
 </html>

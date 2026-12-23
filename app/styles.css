@@ -50,7 +50,12 @@ input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); f
 .hud { position: absolute; left: 0; right: 0; padding: 0 10px; }
 .hud.top { top: calc(env(safe-area-inset-top) + 8px); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .hud.bottom { bottom: calc(env(safe-area-inset-bottom) + 10px); left: 10px; right: 10px; background: rgba(14, 19, 34, .82); backdrop-filter: blur(6px); }
-.hud.bottom:empty { display: none; }
+#camCard { padding: 12px 14px; }
+#camText p { margin: 0; }
+#camClose { float: right; margin: -4px -4px 4px 8px; min-width: 40px; padding: 0; }
+#camPhoto { display: flex; gap: 12px; align-items: center; margin: 10px 0 0; }
+#camPhoto img { width: 110px; height: 110px; object-fit: contain; border-radius: 8px; flex: none; }
+#camPhoto .sub { display: block; font-size: .78rem; color: var(--muted); }
 .chip { font: inherit; font-size: .9rem; color: #fff; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .2); border-radius: 999px; padding: 8px 12px; min-height: 40px; cursor: pointer; }
 .calib { top: 30%; left: 16px; right: 16px; background: rgba(14, 19, 34, .94); }
 .calib label { display: block; margin: 0 0 10px; }

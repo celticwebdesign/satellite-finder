@@ -189,9 +189,13 @@ function renderPhoto(s) {
   const id = s ? s.id : null;
   if (id === photoShown) return;
   photoShown = id;
-  const p = s && photoFor(photos, s.id, s.raw), box = $('#pickPhoto');
+  const box = $('#pickPhoto');
   box.hidden = !s;
-  box.innerHTML = p ? `<img src="photos/${esc(p.k)}.jpg" alt="${esc(p.shows)}">
+  box.innerHTML = photoHTML(s);
+}
+function photoHTML(s) {
+  const p = s && photoFor(photos, s.id, s.raw);
+  return p ? `<img src="photos/${esc(p.k)}.jpg" alt="${esc(p.shows)}">
       <figcaption>${esc(p.shows)}${isRocketBody(s.raw) ? '. One of its used stages is what’s still in orbit' : ''}.
       <span class="sub">Picture: ${esc(p.by)}, <a href="${esc(p.page)}" target="_blank" rel="noopener">${esc(p.lic)}</a></span></figcaption>`
     : s ? `<figcaption class="muted">No free photo found of this one${isRocketBody(s.raw) ? '. It’s a used rocket stage' : ''}.</figcaption>` : '';
@@ -310,7 +314,7 @@ async function startCamera() {
     console.warn(e); stream = null;
     msg(window.isSecureContext ? 'Camera not available: showing the satellites on a dark sky instead.' : 'The camera only works on a secure (https) page.');
   }
-  st.basis = null; st.compass = null; fuse = S.headingFuser();
+  st.basis = null; st.compass = null; fuse = S.headingFuser(); camPick = null; pickInCamera(null);
   listening = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation';
   window.addEventListener(listening, onOrient, true);
   $('#main').hidden = true; $('#cam').hidden = false;
@@ -326,16 +330,34 @@ function stopCamera() {
   renderMain();
 }
 
+let camDots = [], camPick = null; // dots as last drawn, and the satellite tapped in the camera view
+/** Tap a dot to see what it is; tap it again, or an empty bit of sky, to close it. */
+function tapCamera(e) {
+  const box = $('#overlay').getBoundingClientRect();
+  const hit = S.nearestPoint(camDots, e.clientX - box.left, e.clientY - box.top, 32); // the dots move, so reach a bit further
+  pickInCamera(hit && hit.id !== camPick ? hit.id : null);
+}
+function pickInCamera(id) {
+  if (id !== null) st.selected = id; else if (st.selected === camPick) st.selected = null;
+  camPick = id;
+  const s = st.sats.find((x) => x.id === id), box = $('#camPhoto');
+  box.hidden = !s; box.innerHTML = photoHTML(s);
+  $('#camClose').hidden = !s;
+  renderMain();
+}
+let camTextShown = '';
+const camText = (html) => { if (html !== camTextShown) { camTextShown = html; $('#camText').innerHTML = html; } };
+
 function loop() {
   raf = requestAnimationFrame(loop);
   const cv = $('#overlay'), dpr = Math.min(devicePixelRatio || 1, 2);
   const W = cv.clientWidth, H = cv.clientHeight;
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const g = cv.getContext('2d');
-  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H); camDots = [];
   if (!st.basis) {
     $('#aimText').textContent = 'Waiting for compass…';
-    $('#camCard').innerHTML = `<p class="small">${st.compass === null ? 'Move the phone in a figure of eight to wake the compass. If nothing happens, this phone or browser doesn’t share its compass with web pages.' : ''}</p>`;
+    camText(`<p class="small">${st.compass === null ? 'Move the phone in a figure of eight to wake the compass. If nothing happens, this phone or browser doesn’t share its compass with web pages.' : ''}</p>`);
     return;
   }
   const b = S.turnBasis(st.basis, st.nudge), fov = st.fov;
@@ -366,13 +388,15 @@ function loop() {
     if (off < 8 && (!best || off < best.off)) best = { x, off };
     if (!p || !p.onScreen) continue;
     const big = PASS_IDS[x.s.id] || x.s.id === st.selected;
+    camDots.push({ x: p.x, y: p.y, id: x.s.id });
     g.fillStyle = col[x.status]; g.beginPath(); g.arc(p.x, p.y, big ? 7 : 4.5, 0, 2 * Math.PI); g.fill();
+    if (x.s.id === st.selected) { g.strokeStyle = '#ffd34d'; g.lineWidth = 2; g.beginPath(); g.arc(p.x, p.y, 13, 0, 2 * Math.PI); g.stroke(); }
     if (big || x.status !== 'dim') {
       g.font = `${big ? 700 : 500} ${big ? 15 : 12}px system-ui`; g.textBaseline = 'middle';
       // Put the label on whichever side of the dot has room.
-      const flip = p.x + 9 + g.measureText(x.s.name).width > W - 4;
+      const gap = x.s.id === st.selected ? 18 : 9, flip = p.x + gap + g.measureText(x.s.name).width > W - 4;
       g.textAlign = flip ? 'right' : 'left';
-      const lx = flip ? p.x - 9 : p.x + 9;
+      const lx = flip ? p.x - gap : p.x + gap;
       g.fillStyle = 'rgba(0,0,0,.55)'; g.fillText(x.s.name, lx + 1, p.y + 1);
       g.fillStyle = big ? '#fff' : 'rgba(255,255,255,.85)'; g.fillText(x.s.name, lx, p.y);
     }
@@ -390,11 +414,13 @@ function loop() {
       g.fillText(PASS_IDS[target.s.id] || target.s.name, ax - v.x * 30, ay - v.y * 30 + (v.y > 0 ? -12 : 14));
     }
   }
-  const x = best && best.x;
-  $('#camCard').innerHTML = x ? `<b>${esc(x.s.name)}</b> ${x.status === 'vis' ? '<span class="tag vis">should be visible</span>' : ''}
+  // The card: the tapped satellite if there is one, else whatever is in the ring.
+  const picked = camPick !== null && st.now.find((n) => n.s.id === camPick && n.el > 0), x = camPick !== null ? picked : best && best.x;
+  if (camPick !== null && !picked) { camText('<b>That satellite has gone below the horizon.</b>'); return; }
+  camText(x ? `<b>${esc(x.s.name)}</b> ${x.status === 'vis' ? '<span class="tag vis">should be visible</span>' : ''}
       <div class="small muted">${x.status === 'dim' ? 'In Earth’s shadow: dark, you won’t see it' : x.status === 'lit' ? 'Sunlit, but the sky is too bright' : 'Sunlit: look for a steady moving star'}
       · ${km(x.height)} up · ${km(x.range)} away · ${Math.round(x.el)}° up in the ${S.compass(x.az)}</div>`
-    : `<span class="small muted">${st.now.filter((n) => n.el > 0).length} satellites above the horizon. Aim the ring at a dot to see what it is.</span>`;
+    : `<span class="small muted">${st.now.filter((n) => n.el > 0).length} satellites above the horizon. Tap a dot, or put the ring over it, to see what it is.</span>`);
 }
 
 /* ------------------------------------------------------------------ location */
@@ -445,6 +471,8 @@ async function boot() {
     const btn = e.target.closest('button[data-id]'); if (!btn) return;
     select(+btn.dataset.id);
   });
+  $('#overlay').addEventListener('click', tapCamera);
+  $('#camClose').addEventListener('click', () => pickInCamera(null));
   $('#chart').addEventListener('click', (e) => {
     const box = e.currentTarget.getBoundingClientRect(), k = e.currentTarget.width / box.width;
     const hit = S.nearestPoint(chartDots, (e.clientX - box.left) * k, (e.clientY - box.top) * k, 24 * k); // a fingertip's reach
