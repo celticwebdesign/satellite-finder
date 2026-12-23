@@ -57,7 +57,9 @@ launch slips by 45 minutes or more after the first alert). It re-reads Launch Li
 hourly otherwise, and falls back on the last known times. It makes its own sending key on its first run, so there are no secrets
 to set up. For each phone it stores the push address and keys and the launches picked, and deletes them when the last bell is off.
 
-Set-up, once: in Cloudflare create a **Worker** (not Pages) from this repo, named `satellite-finder-alerts`, with root directory
+It runs at https://satellite-finder-alerts.green-math-3622.workers.dev (opening that shows whether it's ready).
+
+Set-up, once (done): in Cloudflare create a **Worker** (not Pages) from this repo, named `satellite-finder-alerts`, with root directory
 `worker`, no build command and `npx wrangler deploy` as the deploy command. Then put its address in `HELPER` in `app/alerts.js`
 and in `connect-src` in `app/_headers`. Until then the bells are hidden.
 

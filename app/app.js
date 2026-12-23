@@ -2,7 +2,7 @@
 import * as sat from './vendor/satellite/index.js';
 import * as S from './sky.js?v=5';
 import * as L from './launches.js?v=1';
-import * as A from './alerts.js?v=2';
+import * as A from './alerts.js?v=3';
 import { photoFor, isRocketBody } from './photos.js?v=1';
 
 const $ = (s) => document.querySelector(s);

@@ -1,6 +1,6 @@
 /* Alerts: which launches and satellite passes this phone wants to hear about, and telling the alert helper (worker/).
    HELPER is the helper's address in Cloudflare. While it's empty the bells don't show. */
-export const HELPER = location.hostname === 'localhost' ? 'http://localhost:8787' : '';
+export const HELPER = location.hostname === 'localhost' ? 'http://localhost:8787' : 'https://satellite-finder-alerts.green-math-3622.workers.dev';
 
 const KEY = 'sf:alerts', DAY = 86400e3;
 const load = (k, none) => { try { return JSON.parse(localStorage.getItem(k)) || none; } catch { return none; } };
