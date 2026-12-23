@@ -577,23 +577,39 @@ function setLoc(lat, lon, name) {
   store.set('loc', st.loc);
   refresh(true);
 }
+/** Where the app thinks you are, or what's happening, beside the location button in Settings. */
+function renderLocNote(message) {
+  const l = st.loc;
+  $('#locNote').textContent = message || (!l ? 'No location set yet.' : l.name === 'Your location' ? `Using your phone’s location: ${l.lat.toFixed(2)}, ${l.lon.toFixed(2)}.` : `Using ${l.name}.`);
+}
+const LOC_WHY = {
+  1: 'Your phone isn’t sharing its location with this app. On an iPhone: Settings, Privacy & Security, Location Services, Safari Websites, then choose “While Using the App”. Or type a town instead.',
+  2: 'Your phone couldn’t work out where it is just now. Try again, or type a town instead.',
+  3: 'Finding you took too long. Try again, or type a town instead.',
+};
 function useGps() {
+  const say = (top, near = top) => { $('#msg').textContent = top; renderLocNote(near); };
   return new Promise((res) => {
-    if (!navigator.geolocation) { $('#msg').textContent = 'Location isn’t available here: type a town in Settings.'; return res(); }
-    $('#msg').textContent = 'Finding you…';
+    if (!navigator.geolocation) { say('Location isn’t available here: type a town in Settings.'); return res(); }
+    say('Finding you…'); $('#useGps').disabled = true;
+    const done = () => { $('#useGps').disabled = false; res(); };
     navigator.geolocation.getCurrentPosition(
-      (p) => { $('#msg').textContent = ''; setLoc(p.coords.latitude, p.coords.longitude, 'Your location'); res(); },
-      () => { $('#msg').textContent = 'Location was refused or timed out: type a town in Settings instead.'; res(); },
+      (p) => { setLoc(p.coords.latitude, p.coords.longitude, 'Your location'); say('', `✓ Found you at ${fmtTime(Date.now())}: ${st.loc.lat.toFixed(2)}, ${st.loc.lon.toFixed(2)}. Everything here now uses that.`); done(); },
+      (e) => { say(LOC_WHY[e.code] || LOC_WHY[2]); done(); },
       { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
   });
 }
 async function findPlace(q) {
+  renderLocNote(`Looking for ${q}…`);
   try {
-    const r = await fetchJSON(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1&language=en&format=json`);
-    const p = r.results && r.results[0];
-    if (!p) { $('#dataNote').textContent = `Couldn’t find “${q}”.`; return; }
-    setLoc(p.latitude, p.longitude, [p.name, p.admin1].filter(Boolean).join(', '));
-  } catch (e) { $('#dataNote').textContent = 'Place search isn’t working right now.'; }
+    const r = await fetchJSON(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=20&language=en&format=json`);
+    // Same-named towns: prefer the one in the phone's own country (Falmouth in Cornwall, not Kentucky).
+    const all = r.results || [], home = (/-([A-Z]{2})\b/.exec(navigator.language) || [])[1];
+    const p = all.find((x) => x.country_code === home) || all[0];
+    if (!p) { renderLocNote(`Couldn’t find “${q}”.`); return; }
+    setLoc(p.latitude, p.longitude, [p.name, p.admin2 || p.admin1, p.country_code === home ? '' : p.country].filter(Boolean).join(', '));
+    renderLocNote(`✓ Now using ${st.loc.name}.`);
+  } catch (e) { console.warn(e); renderLocNote('Place search isn’t working right now.'); }
 }
 
 /* ------------------------------------------------------------------ boot */
@@ -612,6 +628,7 @@ async function boot() {
   $('#calibDone').addEventListener('click', () => { $('#calib').hidden = true; });
   $('#nudge').addEventListener('input', (e) => { st.nudge = +e.target.value; $('#nudgeOut').textContent = `${st.nudge}°`; store.set('nudge', st.nudge); });
   $('#fov').addEventListener('input', (e) => { st.fov = +e.target.value; $('#fovOut').textContent = `${st.fov}°`; store.set('fov', st.fov); });
+  renderLocNote();
   $('#useGps').addEventListener('click', useGps);
   $('#placeForm').addEventListener('submit', (e) => { e.preventDefault(); const q = $('#place').value.trim(); if (q) findPlace(q); });
   $('#grpRecent').addEventListener('change', async (e) => { store.set('recent', e.target.checked); $('#dataNote').textContent = 'Loading…'; await loadSats(); refresh(false); });
