@@ -2,6 +2,7 @@
 import * as sat from './vendor/satellite/index.js';
 import * as S from './sky.js?v=4';
 import * as L from './launches.js?v=1';
+import * as A from './alerts.js?v=1';
 import { photoFor, isRocketBody } from './photos.js?v=1';
 
 const $ = (s) => document.querySelector(s);
@@ -246,7 +247,7 @@ const LAUNCH_FRESH_MS = 3600e3, LAUNCH_RETRY_MS = 15 * 60e3;
 async function loadLaunches() {
   const cached = store.get('launches');
   const lastTry = store.get('launchTry') || 0;
-  if (cached && Date.now() - cached.t < LAUNCH_FRESH_MS) { renderLaunches(cached); return; }
+  if (cached && Date.now() - cached.t < LAUNCH_FRESH_MS) { renderLaunches(cached); A.refresh(cached.data).catch((e) => console.warn('alerts', e.message)); return; }
   if (Date.now() - lastTry < LAUNCH_RETRY_MS) { renderLaunches(cached, true); return; }
   store.set('launchTry', Date.now());
   try {
@@ -254,12 +255,35 @@ async function loadLaunches() {
     const entry = { t: Date.now(), data };
     store.set('launches', entry);
     renderLaunches(entry);
+    A.refresh(data).catch((e) => console.warn('alerts', e.message));
   } catch (e) {
     console.warn('launches', e.message);
     renderLaunches(cached, true);
   }
 }
+let launchShown = [null, false];
+function renderAlertNote(message) {
+  $('#alertBox').hidden = !A.HELPER;
+  $('#alertNote').textContent = message || (A.count() ? 'Alerts come about an hour before lift-off, and follow the launch if it’s delayed.' : 'Tap a bell to get an alert on this phone about an hour before lift-off.');
+  $('#alertTest').hidden = !A.count();
+}
+async function onLaunchTap(e) {
+  const btn = e.target.closest('button[data-bell]'); if (!btn) return;
+  const l = launchShown[0].data.find((x) => x.id === btn.dataset.bell); if (!l) return;
+  btn.disabled = true;
+  let message = '';
+  if (!A.count()) renderAlertNote('Setting up alerts… the first time can take up to half a minute.');
+  try { await A.toggle(l); } catch (err) { message = err.message; }
+  renderLaunches(...launchShown); renderAlertNote(message);
+}
+async function onAlertTest() {
+  $('#alertTest').disabled = true;
+  try { await A.sendTest(); renderAlertNote('Test sent. It should appear in a few seconds.'); }
+  catch (e) { console.warn(e); renderAlertNote('The test didn’t send. Try again in a minute.'); }
+  $('#alertTest').disabled = false;
+}
 function renderLaunches(entry, failed) {
+  launchShown = [entry, failed];
   const now = Date.now();
   const list = entry ? entry.data.filter((l) => l.net > now - 3600e3).slice(0, 6) : [];
   $('#launchNote').textContent = !entry ? (failed ? 'Couldn’t get the launch list just now. It will try again later.' : 'Loading…')
@@ -272,7 +296,7 @@ function renderLaunches(entry, failed) {
       <span class="sub">${esc([l.rocket, l.provider].filter(Boolean).join(' · '))}</span>
       <span class="sub">${esc([l.pad, l.place].filter(Boolean).join(', '))}</span>
       ${l.watch ? `<a class="watch small" href="${esc(l.watch)}" target="_blank" rel="noopener">${l.live ? '● Watch live' : 'Webcast'}</a>` : ''}</span>
-      <span class="right">${firm ? `<span class="mono cd" data-net="${l.net}">${L.countdown(l.net, now)}</span>` : ''}<span class="sub">${esc(when)}</span></span></li>`;
+      <span class="right">${A.HELPER && l.net > now ? `<button type="button" class="bell" data-bell="${esc(l.id)}" aria-pressed="${A.isOn(l.id)}" aria-label="Alert me before ${esc(l.mission)}">${A.isOn(l.id) ? '🔔' : '🔕'}</button>` : ''}${firm ? `<span class="mono cd" data-net="${l.net}">${L.countdown(l.net, now)}</span>` : ''}<span class="sub">${esc(when)}</span></span></li>`;
   }).join('') || (entry ? '<li class="muted">No launches listed right now.</li>' : '');
 }
 function tickCountdowns() {
@@ -481,6 +505,10 @@ async function boot() {
   if (!st.loc) {
     try { if ((await navigator.permissions.query({ name: 'geolocation' })).state === 'granted') useGps(); } catch { /* ask on a tap instead */ }
   }
+  $('#launchList').addEventListener('click', onLaunchTap);
+  $('#alertTest').addEventListener('click', onAlertTest);
+  renderAlertNote();
+  if (A.HELPER) A.prepare().catch((e) => console.warn('alerts', e.message));
   loadLaunches();
   loadPhotos();
   $('#dataNote').textContent = 'Downloading orbits…';

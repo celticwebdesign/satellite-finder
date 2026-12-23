@@ -46,6 +46,20 @@ Or use the `satellite-finder` entry in `.claude/launch.json`. On a computer you 
 Connect this repo with production branch `master`, no framework preset, an empty build command and `app` as the build
 output directory. Every push to `master` then redeploys the site. Security and cache headers are in `app/_headers`.
 
+## Launch alerts (the helper in `worker/`)
+
+A phone can't be woken by a web page that's closed, so a small Cloudflare Worker sends the alerts. Every 5 minutes it checks the
+launches people have picked and sends a notification about an hour before lift-off, following any delay (it alerts again if a
+launch slips by 45 minutes or more after the first alert). It re-reads Launch Library at most every 15 minutes near a launch,
+hourly otherwise, and falls back on the last known times. It makes its own sending key on its first run, so there are no secrets
+to set up. For each phone it stores the push address and keys and the launches picked, and deletes them when the last bell is off.
+
+Set-up, once: in Cloudflare create a **Worker** (not Pages) from this repo, named `satellite-finder-alerts`, with root directory
+`worker`, no build command and `npx wrangler deploy` as the deploy command. Then put its address in `HELPER` in `app/alerts.js`
+and in `connect-src` in `app/_headers`. Until then the bells are hidden.
+
+On an iPhone, alerts only work once the app is on the Home Screen and opened from there.
+
 ## Using it on a phone
 
 1. Tap **Point at the sky**. On iPhone, allow Motion & Orientation, then the camera and location.
@@ -63,6 +77,7 @@ Phone compasses are often 5–15° out, especially near metal, cars or speakers.
 node tests/sky.test.mjs
 node tests/launches.test.mjs
 node tests/photos.test.mjs
+node tests/alerts.test.mjs
 ```
 
 ## Data use

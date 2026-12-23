@@ -4,3 +4,4 @@
 node_modules/
 # Temporary security-policy test page
 app/_csp.html
+.wrangler/

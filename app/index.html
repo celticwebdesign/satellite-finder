@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="styles.css?v=5">
+<link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body>
 <!-- Camera view: live video with satellites drawn over it -->
@@ -71,10 +71,15 @@
     <ul id="passList" class="list"></ul>
   </section>
 
-  <section class="card">
+  <section class="card" id="launches">
     <h2>Rocket launches coming up</h2>
     <p id="launchNote" class="small muted">Loading…</p>
     <ul id="launchList" class="list"></ul>
+    <div id="alertBox" hidden>
+      <p id="alertNote" class="small" role="status"></p>
+      <button id="alertTest" class="btn" type="button" hidden>Send me a test alert</button>
+      <p class="small muted">To send alerts, our helper keeps an anonymous address for this phone and the launches you pick. Turn off your last bell and it's deleted.</p>
+    </div>
   </section>
 
   <section class="card">
@@ -95,6 +100,6 @@
   </footer>
 </main>
 
-<script type="module" src="app.js?v=8"></script>
+<script type="module" src="app.js?v=9"></script>
 </body>
 </html>

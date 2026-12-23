@@ -1,0 +1,10 @@
+{
+  // Sends the launch alerts. Set up once in Cloudflare (see README); after that each push to master redeploys it.
+  "name": "satellite-finder-alerts",
+  "main": "src/index.js",
+  "compatibility_date": "2026-10-01",
+  "triggers": { "crons": ["*/5 * * * *"] },
+  // No id: Cloudflare creates the storage on the first deploy.
+  "kv_namespaces": [{ "binding": "STORE" }],
+  "vars": { "SITE": "https://satellite-finder.pages.dev" }
+}
