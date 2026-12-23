@@ -1,0 +1,417 @@
+/* Sat Finder: point the phone at the sky, see the satellites; plus a sky chart and the next visible passes. */
+import * as sat from './vendor/satellite/index.js';
+import * as S from './sky.js?v=1';
+import * as L from './launches.js?v=1';
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const R2D = 180 / Math.PI, D2R = Math.PI / 180, AU_KM = 149597870.7;
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(`sf:${k}`)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(`sf:${k}`, JSON.stringify(v)); return true; } catch { return false; } },
+};
+
+/* ------------------------------------------------------------------ orbit data */
+// CelesTrak asks apps not to re-download a group more often than every 2 hours.
+const FRESH_MS = 4 * 3600e3;
+const GROUPS = ['stations', 'visual'];
+const PASS_IDS = { 25544: 'ISS', 48274: 'Tiangong', 20580: 'Hubble' };
+const NICE = { 25544: 'ISS (space station)', 48274: 'Tiangong (Chinese space station)', 20580: 'Hubble telescope' };
+
+async function fetchJSON(url, timeout = 20000) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout);
+  try {
+    const r = await fetch(url, { signal: ctl.signal });
+    if (!r.ok) throw new Error(`${r.status} from ${url}`);
+    const text = await r.text();
+    return JSON.parse(text); // CelesTrak answers errors in plain text, which fails here
+  } finally { clearTimeout(t); }
+}
+async function loadGroup(g) {
+  const cached = store.get(`g:${g}`);
+  if (cached && Date.now() - cached.t < FRESH_MS) return cached;
+  try {
+    const data = await fetchJSON(`https://celestrak.org/NORAD/elements/gp.php?GROUP=${encodeURIComponent(g)}&FORMAT=json`);
+    if (!Array.isArray(data)) throw new Error('unexpected reply');
+    const slim = data.map(({ OBJECT_NAME, OBJECT_ID, EPOCH, MEAN_MOTION, ECCENTRICITY, INCLINATION, RA_OF_ASC_NODE, ARG_OF_PERICENTER, MEAN_ANOMALY,
+      EPHEMERIS_TYPE, CLASSIFICATION_TYPE, NORAD_CAT_ID, ELEMENT_SET_NO, REV_AT_EPOCH, BSTAR, MEAN_MOTION_DOT, MEAN_MOTION_DDOT }) =>
+      ({ OBJECT_NAME, OBJECT_ID, EPOCH, MEAN_MOTION, ECCENTRICITY, INCLINATION, RA_OF_ASC_NODE, ARG_OF_PERICENTER, MEAN_ANOMALY,
+        EPHEMERIS_TYPE, CLASSIFICATION_TYPE, NORAD_CAT_ID, ELEMENT_SET_NO, REV_AT_EPOCH, BSTAR, MEAN_MOTION_DOT, MEAN_MOTION_DDOT }));
+    const entry = { t: Date.now(), data: slim };
+    store.set(`g:${g}`, entry);
+    return entry;
+  } catch (e) {
+    console.warn(g, e);
+    return cached ? { ...cached, stale: true } : { t: 0, data: [], failed: true };
+  }
+}
+
+const st = { loc: store.get('loc'), sats: [], now: [], sun: null, selected: null, passes: null, dataT: 0,
+  nudge: store.get('nudge') || 0, fov: store.get('fov') || 64, basis: null, compass: null };
+
+async function loadSats() {
+  const groups = [...GROUPS, ...($('#grpRecent').checked ? ['last-30-days'] : [])];
+  const res = await Promise.all(groups.map(loadGroup));
+  const seen = new Set(), sats = [];
+  res.forEach((r, i) => {
+    for (const o of r.data) {
+      if (seen.has(o.NORAD_CAT_ID)) continue;
+      seen.add(o.NORAD_CAT_ID);
+      try {
+        const rec = sat.json2satrec(o);
+        if (!rec.error) sats.push({ id: o.NORAD_CAT_ID, name: NICE[o.NORAD_CAT_ID] || tidy(o.OBJECT_NAME), rec, group: groups[i] });
+      } catch (e) { /* skip a bad record */ }
+    }
+  });
+  st.sats = sats;
+  const ok = res.filter((r) => r.t);
+  st.dataT = ok.length ? Math.min(...ok.map((r) => r.t)) : 0;
+  const failed = res.some((r) => r.failed || r.stale);
+  $('#dataNote').textContent = !st.dataT ? 'Couldn’t download orbit data. Check your connection and reload.'
+    : `${sats.length} satellites. Orbits downloaded ${ago(st.dataT)}${failed ? ' (couldn’t refresh just now)' : ''}.`;
+}
+const tidy = (n) => String(n).replace(/\s+/g, ' ').trim().replace(/\b([A-Z])([A-Z]+)\b/g, (m, a, b) => (m.length > 4 ? a + b.toLowerCase() : m));
+const ago = (t) => { const m = (Date.now() - t) / 60e3; return m < 2 ? 'just now' : m < 120 ? `${Math.round(m)} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+
+/* ------------------------------------------------------------------ positions */
+const observer = () => ({ latitude: st.loc.lat * D2R, longitude: st.loc.lon * D2R, height: 0.05 });
+
+function sunAt(date, obs, gmst) {
+  const rsun = sat.sunPos(sat.jday(date)).rsun; // ECI, AU
+  const ecf = sat.eciToEcf({ x: rsun.x * AU_KM, y: rsun.y * AU_KM, z: rsun.z * AU_KM }, gmst);
+  return { rsun, el: sat.ecfToLookAngles(obs, ecf).elevation * R2D };
+}
+
+/** Where one satellite is from here at a time. Null if the orbit can't be worked out. */
+function look(s, date, obs, gmst, sun) {
+  const pv = sat.propagate(s.rec, date);
+  if (!pv || !pv.position || !Number.isFinite(pv.position.x)) return null;
+  const la = sat.ecfToLookAngles(obs, sat.eciToEcf(pv.position, gmst));
+  return { az: la.azimuth * R2D, el: la.elevation * R2D, range: la.rangeSat, eci: pv.position,
+    lit: sun ? sat.shadowFraction(sun.rsun, pv.position) < 0.5 : null };
+}
+
+function computeNow() {
+  if (!st.loc || !st.sats.length) return;
+  const date = new Date(), obs = observer(), gmst = sat.gstime(date);
+  const sun = (st.sun = sunAt(date, obs, gmst));
+  const out = [];
+  for (const s of st.sats) {
+    const l = look(s, date, obs, gmst, sun);
+    if (!l || l.el < -3) continue;
+    l.status = !l.lit ? 'dim' : sun.el < -6 ? 'vis' : 'lit';
+    l.height = sat.eciToGeodetic(l.eci, gmst).height;
+    out.push({ s, ...l });
+  }
+  out.sort((a, b) => b.el - a.el);
+  st.now = out;
+}
+
+/* ------------------------------------------------------------------ passes */
+function computePasses() {
+  if (!st.loc || !st.sats.length) return;
+  const obs = observer(), start = Date.now(), end = start + 3 * 86400e3, list = [];
+  for (const s of st.sats.filter((x) => PASS_IDS[x.id])) {
+    const elAt = (t) => { const d = new Date(t); const l = look(s, d, obs, sat.gstime(d), null); return l ? l.el : -90; };
+    for (const p of S.findPasses(elAt, start, end, { minEl: 10 })) {
+      // Visible when the satellite is sunlit and the sky is dark: sample through the pass.
+      let vis = null;
+      for (let t = p.rise; t <= p.set; t += 15000) {
+        const d = new Date(t), gmst = sat.gstime(d), sun = sunAt(d, obs, gmst), l = look(s, d, obs, gmst, sun);
+        if (l && l.lit && sun.el < -6) {
+          if (!vis) vis = { from: t, fromAz: l.az, maxEl: l.el, to: t, toAz: l.az };
+          vis.to = t; vis.toAz = l.az; vis.maxEl = Math.max(vis.maxEl, l.el);
+        }
+      }
+      if (vis) list.push({ s, ...p, vis });
+    }
+  }
+  list.sort((a, b) => a.vis.from - b.vis.from);
+  st.passes = list;
+}
+
+/* ------------------------------------------------------------------ main view */
+const fmtTime = (t) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+const fmtDay = (t) => {
+  const d = new Date(t), today = new Date(); const diff = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(today).setHours(0, 0, 0, 0)) / 86400e3);
+  return diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+};
+const km = (x) => `${Math.round(x).toLocaleString('en-GB')} km`;
+
+function renderMain() {
+  $('#where').textContent = st.loc ? st.loc.name : '';
+  if (!st.loc) { $('#skyNote').textContent = 'Set your location below to see the sky.'; drawChart(); return; }
+  const up = st.now.filter((x) => x.el > 0);
+  const sunEl = st.sun ? st.sun.el : 0;
+  $('#skyNote').textContent = sunEl > -6
+    ? 'The sky is too bright to see satellites now. Best within two hours of dusk or dawn, when satellites are still sunlit.'
+    : `${up.filter((x) => x.status === 'vis').length} sunlit satellites up now. Those in Earth’s shadow are dark.`;
+  drawChart();
+  $('#upCount').textContent = `(${up.length})`;
+  $('#upList').innerHTML = up.slice(0, 30).map((x) => `<li><button type="button" data-id="${x.s.id}">
+      <span><span class="name">${esc(x.s.name)}</span>${x.status === 'vis' ? '<span class="tag vis">visible</span>' : ''}
+      <span class="sub">${x.status === 'dim' ? 'in Earth’s shadow' : x.status === 'lit' ? 'sunlit, sky too bright' : 'sunlit'} · ${km(x.height)} up · ${km(x.range)} away</span></span>
+      <span class="right">${S.compass(x.az)}<span class="sub">${Math.round(x.el)}° up</span></span></button></li>`).join('')
+    || '<li class="muted">Nothing from the list above the horizon right now.</li>';
+  if (st.passes) {
+    $('#passList').innerHTML = st.passes.slice(0, 8).map((p) => `<li>
+        <span><span class="name">${esc(PASS_IDS[p.s.id])}</span> <span class="muted">${fmtDay(p.vis.from)}</span>
+        <span class="sub">${S.compass(p.vis.fromAz)} → ${S.compass(p.vis.toAz)}, up to ${Math.round(p.vis.maxEl)}°, about ${Math.max(1, Math.round((p.vis.to - p.vis.from) / 60e3))} min</span></span>
+        <span class="right">${fmtTime(p.vis.from)}<span class="sub">until ${fmtTime(p.vis.to)}</span></span></li>`).join('')
+      || '<li class="muted">No visible passes in the next 3 days (they need a dark sky and a sunlit satellite).</li>';
+  }
+}
+
+function drawChart() {
+  const c = $('#chart'), g = c.getContext('2d'), W = c.width, cx = W / 2, cy = W / 2, r = W / 2 - 34;
+  g.clearRect(0, 0, W, W);
+  g.fillStyle = st.sun && st.sun.el > -6 ? '#16264a' : '#070b18';
+  g.beginPath(); g.arc(cx, cy, r, 0, 2 * Math.PI); g.fill();
+  g.strokeStyle = '#2a3658'; g.lineWidth = 1.5;
+  for (const el of [0, 30, 60]) { g.beginPath(); g.arc(cx, cy, r * (1 - el / 90), 0, 2 * Math.PI); g.stroke(); }
+  g.fillStyle = '#93a0bd'; g.font = '600 22px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const [t, az] of [['N', 0], ['E', 90], ['S', 180], ['W', 270]]) { const p = S.chartXY(az, -14, cx, cy, r); g.fillText(t, p.x, p.y); }
+  if (!st.loc) return;
+  const col = { vis: '#ffd34d', lit: '#cfd8ea', dim: '#4f6aa8' };
+  // Track for the next 10 minutes of the selected satellite or the ISS.
+  const tracked = st.now.find((x) => x.s.id === st.selected) || st.now.find((x) => x.s.id === 25544 && x.el > 0);
+  if (tracked) {
+    const obs = observer(); g.strokeStyle = 'rgba(255,211,77,.6)'; g.setLineDash([6, 6]); g.beginPath();
+    let first = true;
+    for (let k = 0; k <= 600; k += 20) {
+      const d = new Date(Date.now() + k * 1000), l = look(tracked.s, d, obs, sat.gstime(d), null);
+      if (!l || l.el < 0) break;
+      const p = S.chartXY(l.az, l.el, cx, cy, r); first ? g.moveTo(p.x, p.y) : g.lineTo(p.x, p.y); first = false;
+    }
+    g.stroke(); g.setLineDash([]);
+  }
+  for (const x of [...st.now].reverse()) {
+    if (x.el < 0) continue;
+    const p = S.chartXY(x.az, x.el, cx, cy, r), big = PASS_IDS[x.s.id] || x.s.id === st.selected;
+    g.fillStyle = col[x.status]; g.beginPath(); g.arc(p.x, p.y, big ? 9 : 5, 0, 2 * Math.PI); g.fill();
+    if (big) { g.fillStyle = '#fff'; g.font = '600 20px system-ui'; g.textAlign = 'left'; g.fillText(PASS_IDS[x.s.id] || x.s.name, p.x + 12, p.y); }
+  }
+}
+
+/* ------------------------------------------------------------------ rocket launches */
+// Launch Library allows about 15 anonymous requests an hour: ask at most hourly, and wait 15 min after a failure.
+const LAUNCH_FRESH_MS = 3600e3, LAUNCH_RETRY_MS = 15 * 60e3;
+async function loadLaunches() {
+  const cached = store.get('launches');
+  const lastTry = store.get('launchTry') || 0;
+  if (cached && Date.now() - cached.t < LAUNCH_FRESH_MS) { renderLaunches(cached); return; }
+  if (Date.now() - lastTry < LAUNCH_RETRY_MS) { renderLaunches(cached, true); return; }
+  store.set('launchTry', Date.now());
+  try {
+    const data = L.slimLaunches(await fetchJSON(L.LAUNCH_URL));
+    const entry = { t: Date.now(), data };
+    store.set('launches', entry);
+    renderLaunches(entry);
+  } catch (e) {
+    console.warn('launches', e.message);
+    renderLaunches(cached, true);
+  }
+}
+function renderLaunches(entry, failed) {
+  const now = Date.now();
+  const list = entry ? entry.data.filter((l) => l.net > now - 3600e3).slice(0, 6) : [];
+  $('#launchNote').textContent = !entry ? (failed ? 'Couldn’t get the launch list just now. It will try again later.' : 'Loading…')
+    : `Updated ${ago(entry.t)}${failed ? ' (couldn’t refresh just now)' : ''}. Times are yours.`;
+  $('#launchList').innerHTML = list.map((l) => {
+    const firm = L.firmTime(l);
+    const when = l.precision <= 2 ? `${fmtDay(l.net)} ${fmtTime(l.net)}` : `NET ${new Date(l.net).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
+    return `<li>
+      <span><span class="name">${esc(l.mission)}</span><span class="tag${l.status === 'Go' ? ' go' : ''}">${esc(L.statusText(l.status))}</span>
+      <span class="sub">${esc([l.rocket, l.provider].filter(Boolean).join(' · '))}</span>
+      <span class="sub">${esc([l.pad, l.place].filter(Boolean).join(', '))}</span>
+      ${l.watch ? `<a class="watch small" href="${esc(l.watch)}" target="_blank" rel="noopener">${l.live ? '● Watch live' : 'Webcast'}</a>` : ''}</span>
+      <span class="right">${firm ? `<span class="mono cd" data-net="${l.net}">${L.countdown(l.net, now)}</span>` : ''}<span class="sub">${esc(when)}</span></span></li>`;
+  }).join('') || (entry ? '<li class="muted">No launches listed right now.</li>' : '');
+}
+function tickCountdowns() {
+  const now = Date.now();
+  for (const el of document.querySelectorAll('#launchList [data-net]')) el.textContent = L.countdown(+el.dataset.net, now);
+}
+
+/* ------------------------------------------------------------------ camera view */
+let stream = null, raf = 0, listening = null;
+const screenAngle = () => (screen.orientation && typeof screen.orientation.angle === 'number' ? screen.orientation.angle : window.orientation || 0);
+
+function onOrient(e) {
+  let alpha = null;
+  if (typeof e.webkitCompassHeading === 'number' && e.webkitCompassHeading >= 0) { alpha = S.alphaFromCompass(e.webkitCompassHeading); st.compass = 'ios'; }
+  else if ((e.absolute || e.type === 'deviceorientationabsolute') && e.alpha != null) { alpha = e.alpha; st.compass = 'abs'; }
+  if (alpha == null || e.beta == null || e.gamma == null) return;
+  const b = S.cameraBasis(S.deviceMatrix(alpha, e.beta, e.gamma), screenAngle());
+  st.basis = S.smoothBasis(st.basis, b, 0.3);
+}
+
+async function startCamera() {
+  const msg = (m) => { $('#msg').textContent = m || ''; };
+  msg('');
+  // iPhone: motion & compass need permission, asked from this tap.
+  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+    try { if ((await DeviceOrientationEvent.requestPermission()) !== 'granted') { msg('Motion & orientation access was refused, so the app can’t tell where you’re pointing. Allow it in Safari’s settings for this site.'); return; } }
+    catch (e) { msg('Couldn’t ask for compass access. Try again.'); return; }
+  }
+  if (!st.loc) { await useGps(); if (!st.loc) return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+    $('#video').srcObject = stream;
+  } catch (e) {
+    console.warn(e); stream = null;
+    msg(window.isSecureContext ? 'Camera not available: showing the satellites on a dark sky instead.' : 'The camera only works on a secure (https) page.');
+  }
+  st.basis = null; st.compass = null;
+  listening = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation';
+  window.addEventListener(listening, onOrient, true);
+  $('#main').hidden = true; $('#cam').hidden = false;
+  try { await screen.orientation.lock('portrait'); } catch { /* most browsers refuse outside full screen */ }
+  loop();
+}
+function stopCamera() {
+  cancelAnimationFrame(raf);
+  if (listening) window.removeEventListener(listening, onOrient, true);
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = null; $('#video').srcObject = null;
+  $('#cam').hidden = true; $('#main').hidden = false; $('#calib').hidden = true;
+  renderMain();
+}
+
+function loop() {
+  raf = requestAnimationFrame(loop);
+  const cv = $('#overlay'), dpr = Math.min(devicePixelRatio || 1, 2);
+  const W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  if (!st.basis) {
+    $('#aimText').textContent = 'Waiting for compass…';
+    $('#camCard').innerHTML = `<p class="small">${st.compass === null ? 'Move the phone in a figure of eight to wake the compass. If nothing happens, this phone or browser doesn’t share its compass with web pages.' : ''}</p>`;
+    return;
+  }
+  const b = S.turnBasis(st.basis, st.nudge), fov = st.fov;
+  const P = (az, el) => S.project(S.enu(az, el), b, W, H, fov);
+  const aim = S.azEl(b.fwd);
+  $('#aimText').textContent = `${S.compass(aim.az)} ${Math.round(aim.az)}° · ${Math.round(aim.el)}° up`;
+
+  // Horizon line and compass points.
+  g.strokeStyle = 'rgba(120,200,255,.55)'; g.lineWidth = 1.5; g.beginPath();
+  let pen = false;
+  for (let az = 0; az <= 360; az += 3) { const p = P(az, 0); if (!p) { pen = false; continue; } pen ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y); pen = true; }
+  g.stroke();
+  g.font = '700 15px system-ui'; g.textAlign = 'center'; g.textBaseline = 'bottom';
+  for (let az = 0; az < 360; az += 45) {
+    const p = P(az, 0); if (!p) continue;
+    g.fillStyle = az === 0 ? '#ff8a7a' : 'rgba(180,225,255,.9)'; g.fillText(S.compass(az), p.x, p.y - 4);
+  }
+  // Centre ring.
+  g.strokeStyle = 'rgba(255,255,255,.5)'; g.lineWidth = 1.5; g.beginPath(); g.arc(W / 2, H / 2, 22, 0, 2 * Math.PI); g.stroke();
+
+  // Satellites.
+  const col = { vis: '#ffd34d', lit: '#e6ecf8', dim: '#7f9ad8' };
+  let best = null;
+  for (const x of st.now) {
+    if (x.el < -1) continue;
+    const dir = S.enu(x.az, x.el), p = S.project(dir, b, W, H, fov);
+    const off = S.offAim(dir, b);
+    if (off < 8 && (!best || off < best.off)) best = { x, off };
+    if (!p || !p.onScreen) continue;
+    const big = PASS_IDS[x.s.id] || x.s.id === st.selected;
+    g.fillStyle = col[x.status]; g.beginPath(); g.arc(p.x, p.y, big ? 7 : 4.5, 0, 2 * Math.PI); g.fill();
+    if (big || x.status !== 'dim') {
+      g.font = `${big ? 700 : 500} ${big ? 15 : 12}px system-ui`; g.textBaseline = 'middle';
+      // Put the label on whichever side of the dot has room.
+      const flip = p.x + 9 + g.measureText(x.s.name).width > W - 4;
+      g.textAlign = flip ? 'right' : 'left';
+      const lx = flip ? p.x - 9 : p.x + 9;
+      g.fillStyle = 'rgba(0,0,0,.55)'; g.fillText(x.s.name, lx + 1, p.y + 1);
+      g.fillStyle = big ? '#fff' : 'rgba(255,255,255,.85)'; g.fillText(x.s.name, lx, p.y);
+    }
+  }
+  // Arrow to the selected satellite (or the ISS) when it's up but off-screen.
+  const target = st.now.find((x) => x.s.id === st.selected && x.el > 0) || st.now.find((x) => x.s.id === 25544 && x.el > 0);
+  if (target) {
+    const dir = S.enu(target.az, target.el), p = S.project(dir, b, W, H, fov);
+    if (!p || !p.onScreen) {
+      const v = S.pointer(dir, b), R = Math.min(W, H) / 2 - 50, ax = W / 2 + v.x * R, ay = H / 2 + v.y * R, ang = Math.atan2(v.y, v.x);
+      g.save(); g.translate(ax, ay); g.rotate(ang);
+      g.fillStyle = '#ffd34d'; g.beginPath(); g.moveTo(18, 0); g.lineTo(-10, -12); g.lineTo(-4, 0); g.lineTo(-10, 12); g.closePath(); g.fill();
+      g.restore();
+      g.font = '700 14px system-ui'; g.textAlign = 'center'; g.fillStyle = '#ffd34d';
+      g.fillText(PASS_IDS[target.s.id] || target.s.name, ax - v.x * 30, ay - v.y * 30 + (v.y > 0 ? -12 : 14));
+    }
+  }
+  const x = best && best.x;
+  $('#camCard').innerHTML = x ? `<b>${esc(x.s.name)}</b> ${x.status === 'vis' ? '<span class="tag vis">should be visible</span>' : ''}
+      <div class="small muted">${x.status === 'dim' ? 'In Earth’s shadow: dark, you won’t see it' : x.status === 'lit' ? 'Sunlit, but the sky is too bright' : 'Sunlit: look for a steady moving star'}
+      · ${km(x.height)} up · ${km(x.range)} away · ${Math.round(x.el)}° up in the ${S.compass(x.az)}</div>`
+    : `<span class="small muted">${st.now.filter((n) => n.el > 0).length} satellites above the horizon. Aim the ring at a dot to see what it is.</span>`;
+}
+
+/* ------------------------------------------------------------------ location */
+function setLoc(lat, lon, name) {
+  st.loc = { lat: +lat.toFixed(3), lon: +lon.toFixed(3), name }; // ~100 m is plenty, and keeps less of where you live
+  store.set('loc', st.loc);
+  refresh(true);
+}
+function useGps() {
+  return new Promise((res) => {
+    if (!navigator.geolocation) { $('#msg').textContent = 'Location isn’t available here: type a town in Settings.'; return res(); }
+    $('#msg').textContent = 'Finding you…';
+    navigator.geolocation.getCurrentPosition(
+      (p) => { $('#msg').textContent = ''; setLoc(p.coords.latitude, p.coords.longitude, 'Your location'); res(); },
+      () => { $('#msg').textContent = 'Location was refused or timed out: type a town in Settings instead.'; res(); },
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
+  });
+}
+async function findPlace(q) {
+  try {
+    const r = await fetchJSON(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1&language=en&format=json`);
+    const p = r.results && r.results[0];
+    if (!p) { $('#dataNote').textContent = `Couldn’t find “${q}”.`; return; }
+    setLoc(p.latitude, p.longitude, [p.name, p.admin1].filter(Boolean).join(', '));
+  } catch (e) { $('#dataNote').textContent = 'Place search isn’t working right now.'; }
+}
+
+/* ------------------------------------------------------------------ boot */
+let tick = 0;
+async function refresh(passesToo) {
+  computeNow(); renderMain();
+  if (passesToo) { st.passes = null; $('#passList').innerHTML = '<li class="muted">Working out passes…</li>'; setTimeout(() => { computePasses(); renderMain(); }, 30); }
+}
+async function boot() {
+  $('#grpRecent').checked = !!store.get('recent');
+  $('#nudge').value = st.nudge; $('#nudgeOut').textContent = `${st.nudge}°`;
+  $('#fov').value = st.fov; $('#fovOut').textContent = `${st.fov}°`;
+  $('#startCam').addEventListener('click', startCamera);
+  $('#camBack').addEventListener('click', stopCamera);
+  $('#camSettings').addEventListener('click', () => { $('#calib').hidden = !$('#calib').hidden; });
+  $('#calibDone').addEventListener('click', () => { $('#calib').hidden = true; });
+  $('#nudge').addEventListener('input', (e) => { st.nudge = +e.target.value; $('#nudgeOut').textContent = `${st.nudge}°`; store.set('nudge', st.nudge); });
+  $('#fov').addEventListener('input', (e) => { st.fov = +e.target.value; $('#fovOut').textContent = `${st.fov}°`; store.set('fov', st.fov); });
+  $('#useGps').addEventListener('click', useGps);
+  $('#placeForm').addEventListener('submit', (e) => { e.preventDefault(); const q = $('#place').value.trim(); if (q) findPlace(q); });
+  $('#grpRecent').addEventListener('change', async (e) => { store.set('recent', e.target.checked); $('#dataNote').textContent = 'Loading…'; await loadSats(); refresh(false); });
+  $('#upList').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-id]'); if (!btn) return;
+    st.selected = +btn.dataset.id === st.selected ? null : +btn.dataset.id; renderMain();
+  });
+  if (!st.loc) {
+    try { if ((await navigator.permissions.query({ name: 'geolocation' })).state === 'granted') useGps(); } catch { /* ask on a tap instead */ }
+  }
+  loadLaunches();
+  $('#dataNote').textContent = 'Downloading orbits…';
+  await loadSats();
+  refresh(true);
+  // Positions move fast: 4 times a second in camera view, every 2 s on the list page.
+  setInterval(() => {
+    tick++;
+    if (!$('#cam').hidden) computeNow();
+    else if (tick % 8 === 0) { computeNow(); renderMain(); }
+    if ($('#cam').hidden && tick % 4 === 0) tickCountdowns();
+    if (tick % 14400 === 0) loadLaunches(); // hourly while the app stays open
+  }, 250);
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
+}
+boot();

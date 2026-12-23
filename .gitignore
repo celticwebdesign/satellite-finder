@@ -1,0 +1,7 @@
+.DS_Store
+.netlify/
+.env
+.env.*
+node_modules/
+# Temporary security-policy test page
+app/_csp.html

@@ -1,0 +1,57 @@
+:root {
+  --bg: #05070f; --card: #0e1322; --ink: #e8ecf6; --muted: #93a0bd; --line: #1f2840;
+  --accent: #ffd34d; --vis: #ffd34d; --lit: #cfd8ea; --dim: #4f6aa8; --radius: 14px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+a { color: var(--accent); }
+[hidden] { display: none !important; }
+.small { font-size: .85rem; } .muted { color: var(--muted); } .mono { font-variant-numeric: tabular-nums; }
+.bar { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: calc(env(safe-area-inset-top) + 12px) 4px 8px; }
+.bar h1 { margin: 0; font-size: 1.2rem; }
+main { max-width: 560px; margin: 0 auto; padding: 0 12px calc(env(safe-area-inset-bottom) + 24px); }
+footer { padding: 4px 4px 0; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin: 0 0 12px; }
+.card h2 { font-size: 1rem; margin: 0 0 6px; }
+.btn { font: inherit; color: var(--ink); background: #18203a; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; min-height: 44px; cursor: pointer; }
+.btn.primary { background: var(--accent); color: #1b1600; border: 0; font-weight: 700; }
+.btn.big { width: 100%; font-size: 1.1rem; min-height: 56px; }
+.start p { margin: 8px 0 0; }
+#msg:empty { display: none; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.grow { flex: 1; margin: 0; flex-wrap: nowrap; }
+input[type=search] { flex: 1; min-width: 0; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px; min-height: 44px; }
+input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }
+#chart { display: block; width: 100%; max-width: 420px; aspect-ratio: 1; margin: 6px auto; }
+.legend { text-align: center; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 4px 0 10px; vertical-align: middle; }
+.dot.vis { background: var(--vis); } .dot.lit { background: var(--lit); } .dot.dim { background: var(--dim); }
+.list { list-style: none; margin: 0; padding: 0; }
+.list li { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.list li:first-child { border-top: 0; }
+.list button { all: unset; cursor: pointer; display: flex; justify-content: space-between; gap: 10px; width: 100%; }
+.list .name { font-weight: 600; }
+.list .sub { display: block; font-size: .82rem; color: var(--muted); }
+.list .right { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tag { font-size: .72rem; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); margin-left: 4px; }
+.tag.vis { background: var(--vis); color: #1b1600; border: 0; }
+
+/* camera view */
+.view#cam { position: fixed; inset: 0; background: #000; overflow: hidden; touch-action: none; }
+#video, #overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
+#video { object-fit: cover; }
+.hud { position: absolute; left: 0; right: 0; padding: 0 10px; }
+.hud.top { top: calc(env(safe-area-inset-top) + 8px); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.hud.bottom { bottom: calc(env(safe-area-inset-bottom) + 10px); left: 10px; right: 10px; background: rgba(14, 19, 34, .82); backdrop-filter: blur(6px); }
+.hud.bottom:empty { display: none; }
+.chip { font: inherit; font-size: .9rem; color: #fff; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .2); border-radius: 999px; padding: 8px 12px; min-height: 40px; cursor: pointer; }
+.calib { top: 30%; left: 16px; right: 16px; background: rgba(14, 19, 34, .94); }
+.calib label { display: block; margin: 0 0 10px; }
+.calib input[type=range] { width: 100%; accent-color: var(--accent); }
+
+/* launches */
+.tag.go { background: #1f6b3a; color: #fff; border: 0; }
+.watch { display: inline-block; margin-top: 4px; }
+.cd { display: block; font-weight: 600; }

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sat Finder</title>
+<meta name="description" content="Point your phone at the sky and see which satellites are overhead, and when the ISS passes next.">
+<meta name="theme-color" content="#05070f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="styles.css?v=2">
+</head>
+<body>
+<!-- Camera view: live video with satellites drawn over it -->
+<section id="cam" class="view" hidden>
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="overlay"></canvas>
+  <div class="hud top">
+    <button id="camBack" class="chip" type="button" aria-label="Back to the list">‹ List</button>
+    <span id="aimText" class="chip mono"></span>
+    <button id="camSettings" class="chip" type="button" aria-label="Adjust">⚙︎</button>
+  </div>
+  <div id="camCard" class="hud bottom card" aria-live="polite"></div>
+  <div id="calib" class="hud calib card" hidden>
+    <label>Compass nudge <output id="nudgeOut">0°</output>
+      <input id="nudge" type="range" min="-30" max="30" step="1" value="0"></label>
+    <label>Camera view width <output id="fovOut">64°</output>
+      <input id="fov" type="range" min="40" max="90" step="1" value="64"></label>
+    <p class="small">Line up the N/E/S/W marks with a landmark you know, or the Moon, then close this.</p>
+    <button id="calibDone" class="btn" type="button">Done</button>
+  </div>
+</section>
+
+<!-- Main view: start, up now, sky chart, passes -->
+<main id="main" class="view">
+  <header class="bar">
+    <h1>Sat Finder</h1>
+    <span id="where" class="small muted"></span>
+  </header>
+
+  <section class="card start">
+    <button id="startCam" class="btn primary big" type="button">📷 Point at the sky</button>
+    <p class="small muted">Uses your camera, compass and location. Nothing leaves your phone.</p>
+    <p id="msg" class="small" role="status"></p>
+  </section>
+
+  <section class="card">
+    <h2>Sky right now</h2>
+    <p id="skyNote" class="small muted"></p>
+    <canvas id="chart" width="600" height="600" aria-label="Sky chart: the circle is the horizon, the middle is straight overhead, north at the top"></canvas>
+    <p class="small muted legend"><span class="dot vis"></span>Visible (sunlit, dark sky) <span class="dot lit"></span>Sunlit, sky too bright <span class="dot dim"></span>In Earth's shadow</p>
+  </section>
+
+  <section class="card">
+    <h2>Overhead now <span id="upCount" class="muted small"></span></h2>
+    <ul id="upList" class="list"></ul>
+  </section>
+
+  <section class="card">
+    <h2>Next passes you can see</h2>
+    <p class="small muted">Space stations and the Hubble telescope, next 3 days. Look for a steady moving star.</p>
+    <ul id="passList" class="list"></ul>
+  </section>
+
+  <section class="card">
+    <h2>Rocket launches coming up</h2>
+    <p id="launchNote" class="small muted">Loading…</p>
+    <ul id="launchList" class="list"></ul>
+  </section>
+
+  <section class="card">
+    <h2>Settings</h2>
+    <label class="row"><input type="checkbox" id="grpRecent"> Recent launches (new Starlink "trains" look like a string of pearls)</label>
+    <div class="row">
+      <button id="useGps" class="btn" type="button">📍 Use my location</button>
+      <form id="placeForm" class="row grow"><input id="place" type="search" placeholder="Or a town" autocomplete="off"><button class="btn" type="submit">Set</button></form>
+    </div>
+    <p id="dataNote" class="small muted"></p>
+  </section>
+
+  <footer class="small muted">
+    Orbits from <a href="https://celestrak.org/" rel="noopener">CelesTrak</a>, worked out on your phone with
+    <a href="https://github.com/shashwatak/satellite-js" rel="noopener">satellite.js</a> (MIT). Place search by Open-Meteo. Launches from <a href="https://thespacedevs.com/llapi" rel="noopener">Launch Library 2</a> (The Space Devs).
+    Positions are good to a fraction of a degree for a few days after the orbit data is updated.
+  </footer>
+</main>
+
+<script type="module" src="app.js?v=3"></script>
+</body>
+</html>
