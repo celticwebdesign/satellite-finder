@@ -108,6 +108,18 @@ await test('old launches are cleared, and turning off the last alert deletes the
   w.present = false; await run(w.env, T0 + 26 * HOUR); assert.equal(phones(), 0);
   await w.pick(); assert.equal(phones(), 1); await w.post('/alerts', { subscription, launches: [] }); assert.equal(phones(), 0);
 });
+await test('alerts once about 15 minutes before each pass, even if the phone sends the times again', async () => {
+  const w = world({ net: T0 }); await run(w.env, T0);
+  const pass = (at) => ({ sat: 25544, name: 'ISS (space station)', at, to: at + 5 * MIN, from: 'WSW', dir: 'E', el: 62 });
+  const times = [T0 + 3 * HOUR, T0 + 4.6 * HOUR], put = (d = 0) => w.post('/alerts', { subscription, launches: [], passes: times.map((t) => pass(t + d)) });
+  assert.deepEqual(await (await put()).json(), { count: 0, passes: 2 });
+  const lead = [];
+  for (let t = T0; t < T0 + 6 * HOUR; t += 5 * MIN) { const had = w.sent.length; await run(w.env, t); if (w.sent.length > had) { lead.push((w.sent.at(-1).message.at - t) / MIN); if (lead.length === 1) await put(9000); } }
+  assert.equal(lead.length, 2, lead.join()); assert.ok(lead.every((m) => m <= 15.2 && m > 9), lead.join());
+  assert.equal(w.sent[0].message.pass, true); assert.equal(w.listCalls, 0);
+  assert.equal([...w.data.keys()].filter((k) => k.startsWith('phone:')).length, 0); // nothing left, so the phone is forgotten
+  assert.equal((await w.post('/alerts', { subscription, launches: [], passes: [{ sat: 'x' }] })).status, 400);
+});
 await test('refuses other sites, other addresses and junk', async () => {
   const w = world({ net: T0 }); await run(w.env, T0);
   assert.equal((await w.post('/alerts', { subscription, launches: [] }, 'https://evil.example')).status, 403);

@@ -139,6 +139,14 @@ export function compass(az) {
   return names[Math.round(((az % 360) + 360) % 360 / 22.5) % 16];
 }
 
+/** The highest a satellite can ever get (degrees above the horizon) seen from a latitude, from its orbit's tilt and greatest height.
+    An orbit tilted 28° never goes further north than 28°, so from far enough north it never rises (Hubble, from Cornwall). */
+export function highestEver(lat, inclination, apogeeKm) {
+  const reach = inclination <= 90 ? inclination : 180 - inclination;
+  const gap = Math.max(0, Math.abs(lat) - reach) * D2R, R = 6371;
+  return gap === 0 ? 90 : Math.atan2(Math.cos(gap) - R / (R + apogeeKm), Math.sin(gap)) * R2D;
+}
+
 /** Find passes above minEl between start and end, given elevation(tMs). Coarse steps, then bisection for rise/set.
     peak(t) can return extra details at the highest point. Returns [{rise, set, maxEl, maxAt}]. */
 export function findPasses(elevation, startMs, endMs, { step = 30000, minEl = 10 } = {}) {

@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
 <!-- Camera view: live video with satellites drawn over it -->
@@ -65,6 +65,15 @@
     <ul id="upList" class="list"></ul>
   </section>
 
+  <section class="card" id="finder">
+    <h2>Find a satellite</h2>
+    <p class="small muted">Search by name or catalogue number to see when it next passes over you.</p>
+    <form id="findForm" class="row"><input id="find" type="search" placeholder="Hubble, Terra, NOAA 20…" aria-label="Satellite name or number" autocomplete="off"><button class="btn" type="submit">Search</button></form>
+    <p id="findNote" class="small muted" role="status"></p>
+    <ul id="findList" class="list"></ul>
+    <div id="findInfo"></div>
+  </section>
+
   <section class="card">
     <h2>Next passes you can see</h2>
     <p class="small muted">Space stations and the Hubble telescope, next 3 days. Look for a steady moving star.</p>
@@ -78,7 +87,7 @@
     <div id="alertBox" hidden>
       <p id="alertNote" class="small" role="status"></p>
       <button id="alertTest" class="btn" type="button" hidden>Send me a test alert</button>
-      <p class="small muted">To send alerts, our helper keeps an anonymous address for this phone and the launches you pick. Turn off your last bell and it's deleted.</p>
+      <p class="small muted">To send alerts, our helper keeps an anonymous address for this phone and the launches and pass times you pick, never your location. Turn off your last bell and it's deleted.</p>
     </div>
   </section>
 
@@ -100,6 +109,6 @@
   </footer>
 </main>
 
-<script type="module" src="app.js?v=9"></script>
+<script type="module" src="app.js?v=10"></script>
 </body>
 </html>

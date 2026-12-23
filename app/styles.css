@@ -71,3 +71,5 @@ input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); f
 .list .bell[aria-pressed=false] { filter: grayscale(1); opacity: .65; }
 .list .bell[aria-pressed=true] { background: #3a3010; }
 .list .bell:disabled { opacity: .3; }
+#findNote:empty, #followNote:empty { display: none; }
+#findInfo h3 { font-size: 1rem; margin: 10px 0 4px; } #findInfo p { margin: 6px 0; } #followBtn { width: 100%; margin-top: 8px; }

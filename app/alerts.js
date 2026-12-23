@@ -1,14 +1,17 @@
-/* Launch alerts: which launches this phone wants to hear about, and telling the alert helper (worker/).
+/* Alerts: which launches and satellite passes this phone wants to hear about, and telling the alert helper (worker/).
    HELPER is the helper's address in Cloudflare. While it's empty the bells don't show. */
 export const HELPER = location.hostname === 'localhost' ? 'http://localhost:8787' : '';
 
 const KEY = 'sf:alerts', DAY = 86400e3;
-const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
-const write = (v) => { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch { /* private mode: lasts for this visit only */ } };
-let picked = read(), serverKey = null;
+const load = (k, none) => { try { return JSON.parse(localStorage.getItem(k)) || none; } catch { return none; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode: lasts for this visit only */ } };
+let picked = load(KEY, {}), follows = load('sf:follow', {}), passes = load('sf:passes', []), serverKey = null;
 
 export const isOn = (id) => !!picked[id];
 export const count = () => Object.keys(picked).length;
+export const isFollowed = (id) => !!follows[id];
+export const followed = () => Object.keys(follows);
+export const any = () => count() + followed().length > 0;
 
 /** Why alerts can't be used here, in plain words, or '' if they can. */
 export function blocked() {
@@ -44,19 +47,42 @@ async function subscribe() {
   if (sub && !same(sub.options.applicationServerKey, serverKey)) { await sub.unsubscribe(); sub = null; } // the helper was set up afresh
   return sub || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: serverKey });
 }
-const send = async (list) => call('/alerts', { subscription: (await subscription()).toJSON(), launches: Object.entries(list).map(([id, l]) => ({ id, ...l })) });
+const send = async (list, times = passes) => call('/alerts', { subscription: (await subscription()).toJSON(),
+  launches: Object.entries(list).map(([id, l]) => ({ id, ...l })), passes: times.filter((p) => p.at > Date.now()) });
 const keep = ({ net, precision, status, mission, rocket, place }) => ({ net, precision, status, mission, rocket, place });
+
+async function allow() {
+  const why = blocked(); if (why) throw new Error(why);
+  if (Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted') throw new Error(blocked() || 'Alerts need your permission. Tap the bell again and choose Allow.');
+}
+const trySend = async (...a) => { try { await send(...a); } catch (e) { console.warn(e); throw new Error('Couldn’t reach the alert service. Check your connection and try again.'); } };
+
+/** Turn alerts for one satellite's passes on or off. */
+export async function follow(id, name, times) {
+  await allow();
+  const next = { ...follows }, others = passes.filter((p) => p.sat !== id);
+  if (next[id]) delete next[id];
+  else if (followed().length >= 5) throw new Error('You can follow up to 5 satellites. Turn one off first.');
+  else next[id] = name;
+  const all = next[id] ? [...others, ...times] : others;
+  await trySend(picked, all);
+  follows = next; passes = all; save('sf:follow', follows); save('sf:passes', passes);
+}
+/** Newly worked-out pass times for everything followed. */
+export async function setPasses(all) {
+  passes = all; save('sf:passes', passes);
+  if (any() && 'Notification' in window && Notification.permission === 'granted') await send(picked);
+}
 
 /** Turn one launch's alert on or off. Throws a message to show if it can't. */
 export async function toggle(l) {
-  const why = blocked(); if (why) throw new Error(why);
-  if (Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted') throw new Error(blocked() || 'Alerts need your permission. Tap the bell again and choose Allow.');
+  await allow();
   const next = { ...picked };
   if (next[l.id]) delete next[l.id];
   else if (count() >= 20) throw new Error('That’s the most alerts you can have at once (20).');
   else next[l.id] = keep(l);
-  try { await send(next); } catch (e) { console.warn(e); throw new Error('Couldn’t reach the alert service. Check your connection and try again.'); }
-  picked = next; write(picked);
+  await trySend(next);
+  picked = next; save(KEY, picked);
 }
 export async function sendTest() {
   const test = async () => call('/test', { subscription: (await subscription()).toJSON() });
@@ -70,12 +96,12 @@ export async function sendTest() {
 
 /** When the app opens or the launch list refreshes: drop old launches, and make sure the helper has this phone and the latest times. */
 export async function refresh(list) {
-  if (!HELPER || !count()) return;
+  if (!HELPER || !any()) return;
   const now = Date.now();
   for (const id of Object.keys(picked)) {
     const l = list.find((x) => x.id === id);
     if (l) picked[id] = keep(l); else if (picked[id].net < now - DAY) delete picked[id];
   }
-  write(picked);
+  save(KEY, picked);
   if ('Notification' in window && Notification.permission === 'granted') await send(picked);
 }

@@ -33,6 +33,21 @@ export function cleanSubscription(s) {
   } catch { return null; }
 }
 
+/** Satellite passes: alert once, up to 15 minutes before one starts. */
+export const PASS_LEAD = 15 * 60e3;
+export const passDue = (p, now) => !p.sent && p.at > now && p.at - now <= PASS_LEAD;
+
+export function cleanPasses(list, now) {
+  if (list === undefined) return [];
+  if (!Array.isArray(list) || list.length > 75) return null;
+  const out = [];
+  for (const p of list) {
+    if (!p || !Number.isInteger(p.sat) || p.sat < 1 || !Number.isFinite(p.at) || !Number.isFinite(p.to) || p.at > now + 15 * 24 * HOUR || p.to < p.at) return null;
+    if (p.at > now) out.push({ sat: p.sat, name: text(p.name), at: p.at, to: p.to, from: text(p.from, 3), dir: text(p.dir, 3), el: Math.round(Number(p.el)) || 0 });
+  }
+  return out;
+}
+
 const text = (v, n = 80) => String(v ?? '').slice(0, n);
 export function cleanLaunches(list, now) {
   if (!Array.isArray(list) || list.length > 20) return null;

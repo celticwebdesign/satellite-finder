@@ -21,6 +21,9 @@ while you can actually see them (sunlit satellite, dark sky).
 - **Photos:** picking a satellite shows a picture of it, or of its type (most of the list is used rocket stages, so those show
   the rocket). They're small copies from Wikimedia Commons, bundled in `app/photos/` with credits in `app/data/photos.json`,
   so no other site learns what you tap. Rebuild or add more with `python3 tools/build_photos.py` (macOS).
+- **Find a satellite:** searches the bright ones by name, then CelesTrak's whole public catalogue (by name or number), and lists
+  the passes you could see in the next 10 days (sunlit, dark sky, at least 10° up, a minute or longer). If its orbit never
+  reaches your sky, it says so: Hubble, for example, never rises over Cornwall.
 - **Rocket launches:** the next six launches worldwide from [Launch Library 2](https://thespacedevs.com/llapi)
   (The Space Devs, no key), with mission, rocket, provider, pad, status in plain words, a live countdown (only when the
   time is fixed to the hour or better and the status is Go/TBC/Hold), and a link to the webcast (official first, https only).
@@ -46,7 +49,7 @@ Or use the `satellite-finder` entry in `.claude/launch.json`. On a computer you 
 Connect this repo with production branch `master`, no framework preset, an empty build command and `app` as the build
 output directory. Every push to `master` then redeploys the site. Security and cache headers are in `app/_headers`.
 
-## Launch alerts (the helper in `worker/`)
+## Alerts (the helper in `worker/`)
 
 A phone can't be woken by a web page that's closed, so a small Cloudflare Worker sends the alerts. Every 5 minutes it checks the
 launches people have picked and sends a notification about an hour before lift-off, following any delay (it alerts again if a
@@ -57,6 +60,9 @@ to set up. For each phone it stores the push address and keys and the launches p
 Set-up, once: in Cloudflare create a **Worker** (not Pages) from this repo, named `satellite-finder-alerts`, with root directory
 `worker`, no build command and `npx wrangler deploy` as the deploy command. Then put its address in `HELPER` in `app/alerts.js`
 and in `connect-src` in `app/_headers`. Until then the bells are hidden.
+
+Satellite passes: the phone works out the times for up to 5 followed satellites and sends only those, never the location; the
+helper alerts about 15 minutes before each. Times are for the next 10 days, so the app needs opening about once a week.
 
 On an iPhone, alerts only work once the app is on the Home Screen and opened from there.
 

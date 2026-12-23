@@ -1,8 +1,8 @@
 /* Sat Finder: point the phone at the sky, see the satellites; plus a sky chart and the next visible passes. */
 import * as sat from './vendor/satellite/index.js';
-import * as S from './sky.js?v=4';
+import * as S from './sky.js?v=5';
 import * as L from './launches.js?v=1';
-import * as A from './alerts.js?v=1';
+import * as A from './alerts.js?v=2';
 import { photoFor, isRocketBody } from './photos.js?v=1';
 
 const $ = (s) => document.querySelector(s);
@@ -29,16 +29,25 @@ async function fetchJSON(url, timeout = 20000) {
     return JSON.parse(text); // CelesTrak answers errors in plain text, which fails here
   } finally { clearTimeout(t); }
 }
+const slimOrbit = ({ OBJECT_NAME, OBJECT_ID, EPOCH, MEAN_MOTION, ECCENTRICITY, INCLINATION, RA_OF_ASC_NODE, ARG_OF_PERICENTER, MEAN_ANOMALY,
+  EPHEMERIS_TYPE, CLASSIFICATION_TYPE, NORAD_CAT_ID, ELEMENT_SET_NO, REV_AT_EPOCH, BSTAR, MEAN_MOTION_DOT, MEAN_MOTION_DDOT }) =>
+  ({ OBJECT_NAME, OBJECT_ID, EPOCH, MEAN_MOTION, ECCENTRICITY, INCLINATION, RA_OF_ASC_NODE, ARG_OF_PERICENTER, MEAN_ANOMALY,
+    EPHEMERIS_TYPE, CLASSIFICATION_TYPE, NORAD_CAT_ID, ELEMENT_SET_NO, REV_AT_EPOCH, BSTAR, MEAN_MOTION_DOT, MEAN_MOTION_DDOT });
+/** A satellite ready to use, from its orbit record. Null if the record is bad. */
+function makeSat(o, group) {
+  try {
+    const rec = sat.json2satrec(o);
+    return rec.error ? null : { id: o.NORAD_CAT_ID, raw: String(o.OBJECT_NAME), name: NICE[o.NORAD_CAT_ID] || tidy(o.OBJECT_NAME), rec, group,
+      tilt: +o.INCLINATION, orbit: o };
+  } catch { return null; }
+}
 async function loadGroup(g) {
   const cached = store.get(`g:${g}`);
   if (cached && Date.now() - cached.t < FRESH_MS) return cached;
   try {
     const data = await fetchJSON(`https://celestrak.org/NORAD/elements/gp.php?GROUP=${encodeURIComponent(g)}&FORMAT=json`);
     if (!Array.isArray(data)) throw new Error('unexpected reply');
-    const slim = data.map(({ OBJECT_NAME, OBJECT_ID, EPOCH, MEAN_MOTION, ECCENTRICITY, INCLINATION, RA_OF_ASC_NODE, ARG_OF_PERICENTER, MEAN_ANOMALY,
-      EPHEMERIS_TYPE, CLASSIFICATION_TYPE, NORAD_CAT_ID, ELEMENT_SET_NO, REV_AT_EPOCH, BSTAR, MEAN_MOTION_DOT, MEAN_MOTION_DDOT }) =>
-      ({ OBJECT_NAME, OBJECT_ID, EPOCH, MEAN_MOTION, ECCENTRICITY, INCLINATION, RA_OF_ASC_NODE, ARG_OF_PERICENTER, MEAN_ANOMALY,
-        EPHEMERIS_TYPE, CLASSIFICATION_TYPE, NORAD_CAT_ID, ELEMENT_SET_NO, REV_AT_EPOCH, BSTAR, MEAN_MOTION_DOT, MEAN_MOTION_DDOT }));
+    const slim = data.map(slimOrbit);
     const entry = { t: Date.now(), data: slim };
     store.set(`g:${g}`, entry);
     return entry;
@@ -59,12 +68,10 @@ async function loadSats() {
     for (const o of r.data) {
       if (seen.has(o.NORAD_CAT_ID)) continue;
       seen.add(o.NORAD_CAT_ID);
-      try {
-        const rec = sat.json2satrec(o);
-        if (!rec.error) sats.push({ id: o.NORAD_CAT_ID, raw: String(o.OBJECT_NAME), name: NICE[o.NORAD_CAT_ID] || tidy(o.OBJECT_NAME), rec, group: groups[i] });
-      } catch (e) { /* skip a bad record */ }
+      const x = makeSat(o, groups[i]); if (x) sats.push(x);
     }
   });
+  for (const o of await followedOrbits(seen)) { const x = makeSat(o, 'followed'); if (x) sats.push(x); }
   st.sats = sats;
   const ok = res.filter((r) => r.t);
   st.dataT = ok.length ? Math.min(...ok.map((r) => r.t)) : 0;
@@ -110,26 +117,26 @@ function computeNow() {
 }
 
 /* ------------------------------------------------------------------ passes */
+/** When a satellite passes over, and the part of each pass you could see (it's sunlit and the sky is dark). */
+function passesOf(s, days) {
+  const obs = observer(), start = Date.now(), end = start + days * 86400e3;
+  const elAt = (t) => { const d = new Date(t); const l = look(s, d, obs, sat.gstime(d), null); return l ? l.el : -90; };
+  return S.findPasses(elAt, start, end, { minEl: 10 }).map((p) => {
+    let vis = null;
+    for (let t = p.rise; t <= p.set; t += 15000) {
+      const d = new Date(t), gmst = sat.gstime(d), sun = sunAt(d, obs, gmst), l = look(s, d, obs, gmst, sun);
+      if (l && l.lit && sun.el < -6) {
+        if (!vis) vis = { from: t, fromAz: l.az, maxEl: l.el, to: t, toAz: l.az };
+        vis.to = t; vis.toAz = l.az; vis.maxEl = Math.max(vis.maxEl, l.el);
+      }
+    }
+    if (vis && vis.to - vis.from < 60e3) vis = null; // a few seconds isn't worth going outside for
+    return { s, ...p, vis };
+  });
+}
 function computePasses() {
   if (!st.loc || !st.sats.length) return;
-  const obs = observer(), start = Date.now(), end = start + 3 * 86400e3, list = [];
-  for (const s of st.sats.filter((x) => PASS_IDS[x.id])) {
-    const elAt = (t) => { const d = new Date(t); const l = look(s, d, obs, sat.gstime(d), null); return l ? l.el : -90; };
-    for (const p of S.findPasses(elAt, start, end, { minEl: 10 })) {
-      // Visible when the satellite is sunlit and the sky is dark: sample through the pass.
-      let vis = null;
-      for (let t = p.rise; t <= p.set; t += 15000) {
-        const d = new Date(t), gmst = sat.gstime(d), sun = sunAt(d, obs, gmst), l = look(s, d, obs, gmst, sun);
-        if (l && l.lit && sun.el < -6) {
-          if (!vis) vis = { from: t, fromAz: l.az, maxEl: l.el, to: t, toAz: l.az };
-          vis.to = t; vis.toAz = l.az; vis.maxEl = Math.max(vis.maxEl, l.el);
-        }
-      }
-      if (vis) list.push({ s, ...p, vis });
-    }
-  }
-  list.sort((a, b) => a.vis.from - b.vis.from);
-  st.passes = list;
+  st.passes = st.sats.filter((x) => PASS_IDS[x.id]).flatMap((s) => passesOf(s, 3)).filter((p) => p.vis).sort((a, b) => a.vis.from - b.vis.from);
 }
 
 /* ------------------------------------------------------------------ main view */
@@ -176,7 +183,7 @@ function renderPick() {
   $('#pick').innerHTML = x ? `<b>${esc(s.name)}</b> · ${Math.round(x.el)}° up in the ${S.compass(x.az)}
       <span class="sub">${lightText(x)} · ${km(x.height)} up · ${km(x.range)} away</span>
       <span class="sub">To find it, tap “Point at the sky” and follow the yellow arrow.</span>`
-    : s ? `<b>${esc(s.name)}</b> <span class="muted">has gone below the horizon.</span>`
+    : s ? `<b>${esc(s.name)}</b> <span class="muted">isn’t above your horizon right now.</span>`
       : '<span class="muted">Tap a dot to see which satellite it is.</span>';
   renderPhoto(s);
 }
@@ -241,6 +248,103 @@ function drawChart() {
   }
 }
 
+/* ------------------------------------------------------------------ find a satellite */
+const FIND_DAYS = 10, EXTRA_MAX = 10;
+let found = null; // { s, passes, never } for the satellite being looked at
+const words = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const matches = (q) => { const w = words(q).split(' '); return st.sats.filter((s) => { const n = ` ${words(s.name)} ${words(s.raw)} ${s.id}`; return w.every((x) => n.includes(x)); }); };
+
+function renderFindList(list, note) {
+  $('#findList').innerHTML = list.slice(0, 12).map((s) => `<li><button type="button" data-find="${s.id}"><span class="name">${esc(s.name)}</span><span class="right sub">no. ${s.id}</span></button></li>`).join('');
+  $('#findNote').textContent = note || (list.length > 12 ? `${list.length} matches: showing the first 12. Type more to narrow it down.` : '');
+}
+function onFindType() {
+  const q = $('#find').value.trim();
+  if (words(q).length < 2) { renderFindList([]); return; }
+  const list = matches(q);
+  renderFindList(list, list.length ? '' : 'Not one of the bright ones the app follows. Tap Search to look through every satellite.');
+}
+/** Every satellite with a public orbit, by name or catalogue number. */
+async function searchCatalogue(q) {
+  const number = /^\d{1,9}$/.test(q);
+  if (!number && words(q).length < 3) { renderFindList([], 'Type at least 3 letters.'); return; }
+  if (/^starlink\D*$/i.test(q)) { renderFindList([], 'There are thousands of Starlinks. Add a number, such as “Starlink-1234”.'); return; }
+  const local = matches(q);
+  if (local.length) { renderFindList(local); if (local.length === 1) showFound(local[0]); return; }
+  $('#findNote').textContent = 'Searching…';
+  let data = [];
+  try { data = await fetchJSON(`https://celestrak.org/NORAD/elements/gp.php?${number ? 'CATNR' : 'NAME'}=${encodeURIComponent(q)}&FORMAT=json`); }
+  catch (e) { if (!(e instanceof SyntaxError) && !/^404 /.test(e.message)) { console.warn(e); $('#findNote').textContent = 'The search isn’t working just now. Try again in a minute.'; return; } } // no match comes back as a 404 or plain text
+  const have = new Set(st.sats.map((s) => s.id));
+  const list = (Array.isArray(data) ? data : []).slice(0, 12).map((o) => makeSat(slimOrbit(o), 'found')).filter(Boolean);
+  st.sats.push(...list.filter((s) => !have.has(s.id)));
+  renderFindList(list, list.length ? (data.length > 12 ? `${data.length} matches: showing the first 12. Type more to narrow it down.` : '') : `Nothing in orbit called “${q}” in the public catalogue.`);
+  if (list.length === 1) showFound(list[0]);
+}
+function showFound(s) {
+  $('#findNote').textContent = '';
+  st.selected = s.id;
+  if (!st.loc) { found = { s, noPlace: true }; renderFound(); return; }
+  $('#findInfo').innerHTML = `<p class="muted">Working out when ${esc(s.name)} passes over…</p>`;
+  setTimeout(() => {
+    const apogee = (s.rec.alta || 0) * 6378.135, top = S.highestEver(st.loc.lat, s.tilt, apogee);
+    found = { s, top, passes: top < 0.5 ? [] : passesOf(s, FIND_DAYS) };
+    computeNow(); renderMain(); renderFound();
+  }, 30);
+}
+function renderFound(message) {
+  if (!found) return;
+  const { s, top, passes, noPlace } = found, place = st.loc && st.loc.name !== 'Your location' ? st.loc.name : 'where you are';
+  const seen = passes ? passes.filter((p) => p.vis && p.vis.to > Date.now()) : [], up = st.now.find((n) => n.s.id === s.id && n.el > 0);
+  const on = A.isFollowed(s.id);
+  $('#findInfo').innerHTML = `<h3>${esc(s.name)}</h3>
+    ${noPlace ? '<p>Set your location in Settings to see when it passes over.</p>'
+    : top < 0.5 ? `<p>This one <b>never rises above the horizon</b> from ${esc(place)}. Its orbit stays too near the equator: no further than ${Math.round(s.tilt <= 90 ? s.tilt : 180 - s.tilt)}° north or south.</p>`
+    : !passes.length ? `<p>No passes over ${esc(place)} in the next ${FIND_DAYS} days${top < 10 ? ', and it never gets more than ' + Math.round(top) + '° up' : ''}.</p>`
+    : `${up ? `<p>It’s up now: ${Math.round(up.el)}° up in the ${S.compass(up.az)}.</p>` : ''}
+      ${seen.length ? `<p>Passes you could see in the next ${FIND_DAYS} days, if the sky is clear:</p>
+      <ul class="list">${seen.slice(0, 5).map((p) => `<li><span><span class="name">${fmtDay(p.vis.from)}</span><span class="sub">${S.compass(p.vis.fromAz)} → ${S.compass(p.vis.toAz)}, up to ${Math.round(p.vis.maxEl)}°</span></span>
+        <span class="right">${fmtTime(p.vis.from)}<span class="sub">until ${fmtTime(p.vis.to)}</span></span></li>`).join('')}</ul>${seen.length > 5 ? `<p class="small muted">And ${seen.length - 5} more.</p>` : ''}`
+      : `<p>It passes over ${passes.length} time${passes.length === 1 ? '' : 's'} in the next ${FIND_DAYS} days, but none you could see: it’s either daylight or the satellite is in Earth’s shadow. The next is ${fmtDay(passes[0].rise)} at ${fmtTime(passes[0].rise)}.</p>`}
+      ${s.group === 'found' ? '<p class="small muted">Many satellites are too faint to see without binoculars, even on a good pass.</p>' : ''}`}
+    ${A.HELPER && !noPlace && (on || top >= 0.5) ? `<button type="button" class="btn" id="followBtn" aria-pressed="${on}">${on ? '🔔 Alerts on: tap to turn off' : '🔕 Alert me before passes I could see'}</button>` : ''}
+    <p class="small" role="status" id="followNote">${esc(message || (on ? 'You’ll get an alert about 15 minutes before each one. Open the app at least once a week, so it can work out the next passes.' : ''))}</p>`;
+}
+const alertPasses = (s, passes) => passes.filter((p) => p.vis && p.vis.from > Date.now()).slice(0, 15)
+  .map((p) => ({ sat: s.id, name: s.name, at: p.vis.from, to: p.vis.to, from: S.compass(p.vis.fromAz), dir: S.compass(p.vis.toAz), el: Math.round(p.vis.maxEl) }));
+async function onFollow() {
+  const btn = $('#followBtn'), { s, passes } = found; btn.disabled = true;
+  $('#followNote').textContent = 'Setting up… the first time can take up to half a minute.';
+  let message = '';
+  try {
+    await A.follow(s.id, s.name, alertPasses(s, passes));
+    if (A.isFollowed(s.id)) saveExtra(s); else store.set('extra', (store.get('extra') || []).filter((x) => x.o.NORAD_CAT_ID !== s.id));
+  } catch (e) { message = e.message; }
+  renderFound(message); renderAlertNote();
+}
+/** Followed satellites that aren't in the usual groups keep their own orbit record, refreshed like the rest. */
+function saveExtra(s) {
+  if (s.group !== 'found') return;
+  store.set('extra', [{ t: Date.now(), o: s.orbit }, ...(store.get('extra') || []).filter((x) => x.o.NORAD_CAT_ID !== s.id)].slice(0, EXTRA_MAX));
+}
+async function followedOrbits(seen) {
+  const list = store.get('extra') || [];
+  await Promise.all(list.map(async (x) => {
+    if (Date.now() - x.t < FRESH_MS) return;
+    try { const d = await fetchJSON(`https://celestrak.org/NORAD/elements/gp.php?CATNR=${x.o.NORAD_CAT_ID}&FORMAT=json`); if (d[0]) { x.o = slimOrbit(d[0]); x.t = Date.now(); } } catch (e) { console.warn(e.message); }
+  }));
+  if (list.length) store.set('extra', list);
+  return list.map((x) => x.o).filter((o) => !seen.has(o.NORAD_CAT_ID));
+}
+/** Work out the next passes of followed satellites and give the helper the times (never your location). */
+async function refreshFollowed() {
+  if (!A.HELPER || !st.loc || !A.followed().length) return;
+  const sats = st.sats.filter((s) => A.isFollowed(s.id));
+  if (sats.length < A.followed().length) return; // orbits didn't all load: keep the times we have
+  const all = sats.flatMap((s) => alertPasses(s, passesOf(s, FIND_DAYS)));
+  await A.setPasses(all);
+}
+
 /* ------------------------------------------------------------------ rocket launches */
 // Launch Library allows about 15 anonymous requests an hour: ask at most hourly, and wait 15 min after a failure.
 const LAUNCH_FRESH_MS = 3600e3, LAUNCH_RETRY_MS = 15 * 60e3;
@@ -265,14 +369,14 @@ let launchShown = [null, false];
 function renderAlertNote(message) {
   $('#alertBox').hidden = !A.HELPER;
   $('#alertNote').textContent = message || (A.count() ? 'Alerts come about an hour before lift-off, and follow the launch if it’s delayed.' : 'Tap a bell to get an alert on this phone about an hour before lift-off.');
-  $('#alertTest').hidden = !A.count();
+  $('#alertTest').hidden = !A.any();
 }
 async function onLaunchTap(e) {
   const btn = e.target.closest('button[data-bell]'); if (!btn) return;
   const l = launchShown[0].data.find((x) => x.id === btn.dataset.bell); if (!l) return;
   btn.disabled = true;
   let message = '';
-  if (!A.count()) renderAlertNote('Setting up alerts… the first time can take up to half a minute.');
+  if (!A.any()) renderAlertNote('Setting up alerts… the first time can take up to half a minute.');
   try { await A.toggle(l); } catch (err) { message = err.message; }
   renderLaunches(...launchShown); renderAlertNote(message);
 }
@@ -476,7 +580,7 @@ async function findPlace(q) {
 let tick = 0;
 async function refresh(passesToo) {
   computeNow(); renderMain();
-  if (passesToo) { st.passes = null; $('#passList').innerHTML = '<li class="muted">Working out passes…</li>'; setTimeout(() => { computePasses(); renderMain(); }, 30); }
+  if (passesToo) { st.passes = null; $('#passList').innerHTML = '<li class="muted">Working out passes…</li>'; setTimeout(() => { computePasses(); renderMain(); if (found) showFound(found.s); refreshFollowed().catch((e) => console.warn('alerts', e.message)); }, 30); }
 }
 async function boot() {
   $('#grpRecent').checked = !!store.get('recent');
@@ -505,6 +609,13 @@ async function boot() {
   if (!st.loc) {
     try { if ((await navigator.permissions.query({ name: 'geolocation' })).state === 'granted') useGps(); } catch { /* ask on a tap instead */ }
   }
+  $('#find').addEventListener('input', onFindType);
+  $('#findForm').addEventListener('submit', (e) => { e.preventDefault(); const q = $('#find').value.trim(); if (q) searchCatalogue(q); });
+  $('#findList').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-find]'), s = btn && st.sats.find((x) => x.id === +btn.dataset.find);
+    if (s) { renderFindList([]); showFound(s); }
+  });
+  $('#findInfo').addEventListener('click', (e) => { if (e.target.closest('#followBtn')) onFollow(); });
   $('#launchList').addEventListener('click', onLaunchTap);
   $('#alertTest').addEventListener('click', onAlertTest);
   renderAlertNote();

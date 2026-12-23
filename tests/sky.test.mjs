@@ -175,6 +175,11 @@ test('a tap picks the nearest dot within reach, or nothing', () => {
   assert.equal(S.nearestPoint(dots, 90, 90, 24), null);
 });
 
+test('highest ever: Hubble never clears the horizon in Cornwall, the space station goes overhead', () => {
+  assert.ok(S.highestEver(50.26, 28.47, 480) < 1); assert.ok(S.highestEver(40.4, 28.47, 480) > 10);
+  assert.equal(S.highestEver(50.26, 51.6, 420), 90); assert.equal(S.highestEver(-60, 97.5, 700), 90);
+});
+
 test('compass names', () => {
   assert.equal(S.compass(0), 'N'); assert.equal(S.compass(359), 'N'); assert.equal(S.compass(100), 'E'); assert.equal(S.compass(225), 'SW');
 });
