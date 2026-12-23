@@ -32,13 +32,12 @@ cd app && python3 -m http.server 8769
 Or use the `satellite-finder` entry in `.claude/launch.json`. On a computer you get the sky chart and pass list.
 
 **The camera view needs a phone and an https address**: browsers only allow the camera and compass on secure pages
-(localhost counts, but only on the computer itself). So try the camera view on the Netlify site:
+(localhost counts, but only on the computer itself). So try the camera view on the Cloudflare site.
 
-```bash
-cd satellite-finder && netlify deploy --prod --no-build --dir app
-```
+## Put it online (Cloudflare Pages)
 
-(First time: `netlify sites:create --name sat-finder-uk --account-slug celticwebdesign` from this folder.)
+Connect this repo with production branch `master`, no framework preset, an empty build command and `app` as the build
+output directory. Every push to `master` then redeploys the site. Security and cache headers are in `app/_headers`.
 
 ## Using it on a phone
 
