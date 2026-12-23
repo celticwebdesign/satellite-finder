@@ -65,7 +65,10 @@ input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); f
 .tag.go { background: #1f6b3a; color: #fff; border: 0; }
 .watch { display: inline-block; margin-top: 4px; }
 .cd { display: block; font-weight: 600; }
-#alertBox { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 10px; } #alertBox p { margin: 0 0 8px; }
+#alertBox p { margin: 8px 0; } #alertNote:empty { display: none; }
+.list .rownote { border-top: 0; padding-top: 0; color: var(--accent); }
+.list .off { all: unset; box-sizing: border-box; cursor: pointer; flex: none; align-self: center; min-height: 44px; padding: 0 12px; display: inline-grid; place-items: center; border: 1px solid var(--line); border-radius: 10px; font-size: .85rem; }
+.list .off:focus-visible { outline: 2px solid var(--accent); } .list .off:disabled { opacity: .4; }
 .list .bell { all: unset; box-sizing: border-box; cursor: pointer; display: inline-grid; place-items: center; width: 44px; height: 44px; margin: -4px -6px 2px 0; border-radius: 10px; font-size: 1.25rem; }
 .list .bell:focus-visible { outline: 2px solid var(--accent); }
 .list .bell[aria-pressed=false] { filter: grayscale(1); opacity: .65; }

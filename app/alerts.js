@@ -11,6 +11,11 @@ export const isOn = (id) => !!picked[id];
 export const count = () => Object.keys(picked).length;
 export const isFollowed = (id) => !!follows[id];
 export const followed = () => Object.keys(follows);
+/** Everything picked, soonest first, for the "Your alerts" list. */
+export const chosen = () => [
+  ...Object.entries(picked).map(([id, l]) => ({ kind: 'launch', id, name: l.mission, at: l.net, item: l })),
+  ...Object.entries(follows).map(([id, name]) => ({ kind: 'sat', id: +id, name, at: passes.filter((p) => p.sat === +id && p.at > Date.now()).reduce((m, p) => Math.min(m, p.at), Infinity) })),
+].sort((a, b) => a.at - b.at);
 export const any = () => count() + followed().length > 0;
 
 /** Why alerts can't be used here, in plain words, or '' if they can. */
@@ -55,11 +60,22 @@ async function allow() {
   const why = blocked(); if (why) throw new Error(why);
   if (Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted') throw new Error(blocked() || 'Alerts need your permission. Tap the bell again and choose Allow.');
 }
-const trySend = async (...a) => { try { await send(...a); } catch (e) { console.warn(e); throw new Error('Couldn’t reach the alert service. Check your connection and try again.'); } };
+const trySend = async (...a) => {
+  try { await send(...a); } catch (e) {
+    console.warn(e);
+    throw new Error(e.message === 'helper 503' ? 'Not turned on: the alert service is still starting up. Try again in a few minutes.' : 'Not turned on or off: couldn’t reach the alert service. Check your connection and try again.');
+  }
+};
+// One change at a time, so tapping two bells quickly keeps both.
+let queue = Promise.resolve();
+const inTurn = (job) => { const r = queue.then(job); queue = r.catch(() => {}); return r; };
 
 /** Turn alerts for one satellite's passes on or off. */
 export async function follow(id, name, times) {
   await allow();
+  return inTurn(() => changeFollow(id, name, times));
+}
+async function changeFollow(id, name, times) {
   const next = { ...follows }, others = passes.filter((p) => p.sat !== id);
   if (next[id]) delete next[id];
   else if (followed().length >= 5) throw new Error('You can follow up to 5 satellites. Turn one off first.');
@@ -77,6 +93,9 @@ export async function setPasses(all) {
 /** Turn one launch's alert on or off. Throws a message to show if it can't. */
 export async function toggle(l) {
   await allow();
+  return inTurn(() => changeLaunch(l));
+}
+async function changeLaunch(l) {
   const next = { ...picked };
   if (next[l.id]) delete next[l.id];
   else if (count() >= 20) throw new Error('That’s the most alerts you can have at once (20).');

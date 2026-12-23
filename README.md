@@ -63,6 +63,8 @@ Set-up, once (done): in Cloudflare create a **Worker** (not Pages) from this rep
 `worker`, no build command and `npx wrangler deploy` as the deploy command. Then put its address in `HELPER` in `app/alerts.js`
 and in `connect-src` in `app/_headers`. Until then the bells are hidden.
 
+The **Your alerts** card in the app lists everything picked, with a button to turn each one off and one to send a test.
+
 Satellite passes: the phone works out the times for up to 5 followed satellites and sends only those, never the location; the
 helper alerts about 15 minutes before each. Times are for the next 10 days, so the app needs opening about once a week.
 

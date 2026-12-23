@@ -2,7 +2,7 @@
 import * as sat from './vendor/satellite/index.js';
 import * as S from './sky.js?v=5';
 import * as L from './launches.js?v=1';
-import * as A from './alerts.js?v=3';
+import * as A from './alerts.js?v=4';
 import { photoFor, isRocketBody } from './photos.js?v=1';
 
 const $ = (s) => document.querySelector(s);
@@ -318,10 +318,11 @@ async function onFollow() {
   let message = '';
   try {
     await A.follow(s.id, s.name, alertPasses(s, passes));
-    if (A.isFollowed(s.id)) saveExtra(s); else store.set('extra', (store.get('extra') || []).filter((x) => x.o.NORAD_CAT_ID !== s.id));
+    if (A.isFollowed(s.id)) saveExtra(s); else dropExtra(s.id);
   } catch (e) { message = e.message; }
   renderFound(message); renderAlertNote();
 }
+const dropExtra = (id) => store.set('extra', (store.get('extra') || []).filter((x) => x.o.NORAD_CAT_ID !== id));
 /** Followed satellites that aren't in the usual groups keep their own orbit record, refreshed like the rest. */
 function saveExtra(s) {
   if (s.group !== 'found') return;
@@ -342,16 +343,17 @@ async function refreshFollowed() {
   const sats = st.sats.filter((s) => A.isFollowed(s.id));
   if (sats.length < A.followed().length) return; // orbits didn't all load: keep the times we have
   const all = sats.flatMap((s) => alertPasses(s, passesOf(s, FIND_DAYS)));
-  await A.setPasses(all);
+  await A.setPasses(all).finally(() => renderAlertNote());
 }
 
 /* ------------------------------------------------------------------ rocket launches */
 // Launch Library allows about 15 anonymous requests an hour: ask at most hourly, and wait 15 min after a failure.
 const LAUNCH_FRESH_MS = 3600e3, LAUNCH_RETRY_MS = 15 * 60e3;
+const syncAlerts = (data) => A.refresh(data).catch((e) => console.warn('alerts', e.message)).finally(() => renderAlertNote());
 async function loadLaunches() {
   const cached = store.get('launches');
   const lastTry = store.get('launchTry') || 0;
-  if (cached && Date.now() - cached.t < LAUNCH_FRESH_MS) { renderLaunches(cached); A.refresh(cached.data).catch((e) => console.warn('alerts', e.message)); return; }
+  if (cached && Date.now() - cached.t < LAUNCH_FRESH_MS) { renderLaunches(cached); syncAlerts(cached.data); return; }
   if (Date.now() - lastTry < LAUNCH_RETRY_MS) { renderLaunches(cached, true); return; }
   store.set('launchTry', Date.now());
   try {
@@ -359,26 +361,44 @@ async function loadLaunches() {
     const entry = { t: Date.now(), data };
     store.set('launches', entry);
     renderLaunches(entry);
-    A.refresh(data).catch((e) => console.warn('alerts', e.message));
+    syncAlerts(data);
   } catch (e) {
     console.warn('launches', e.message);
     renderLaunches(cached, true);
   }
 }
 let launchShown = [null, false];
+let rowNote = {}; // a message under the launch whose bell was tapped: { id, text }
 function renderAlertNote(message) {
   $('#alertBox').hidden = !A.HELPER;
-  $('#alertNote').textContent = message || (A.count() ? 'Alerts come about an hour before lift-off, and follow the launch if it’s delayed.' : 'Tap a bell to get an alert on this phone about an hour before lift-off.');
-  $('#alertTest').hidden = !A.any();
+  const list = A.chosen();
+  $('#alertCount').textContent = list.length ? `(${list.length})` : '';
+  $('#alertList').innerHTML = list.map((x) => `<li><span><span class="name">${x.kind === 'launch' ? '🚀' : '🛰️'} ${esc(x.name)}</span>
+    <span class="sub">${x.kind === 'launch' ? `Lift-off ${fmtDay(x.at)} ${fmtTime(x.at)}. Alert about an hour before.`
+    : x.at < Infinity ? `Next pass ${fmtDay(x.at)} ${fmtTime(x.at)}. Alert about 15 minutes before each one.` : 'No passes you could see in the next few days. Open the app again to check.'}</span></span>
+    <button type="button" class="off" data-off="${esc(x.id)}" aria-label="Turn off the alert for ${esc(x.name)}">Turn off</button></li>`).join('');
+  $('#alertNote').textContent = message || (list.length ? '' : 'None yet. Tap the bell beside a rocket launch, or find a satellite and ask for alerts when it passes over.');
+  $('#alertTest').hidden = !list.length;
 }
 async function onLaunchTap(e) {
   const btn = e.target.closest('button[data-bell]'); if (!btn) return;
   const l = launchShown[0].data.find((x) => x.id === btn.dataset.bell); if (!l) return;
+  rowNote = { id: l.id, text: A.any() ? 'Saving…' : 'Setting up alerts… the first time can take up to half a minute.' };
+  renderLaunches(...launchShown);
+  let text;
+  try { await A.toggle(l); text = A.isOn(l.id) ? 'Alert on. You’ll hear about an hour before lift-off.' : 'Alert off.'; } catch (err) { text = err.message; }
+  rowNote = { id: l.id, text };
+  renderLaunches(...launchShown); renderAlertNote();
+}
+async function onAlertOff(e) {
+  const btn = e.target.closest('button[data-off]'); if (!btn) return;
+  const x = A.chosen().find((c) => String(c.id) === btn.dataset.off); if (!x) return;
   btn.disabled = true;
   let message = '';
-  if (!A.any()) renderAlertNote('Setting up alerts… the first time can take up to half a minute.');
-  try { await A.toggle(l); } catch (err) { message = err.message; }
-  renderLaunches(...launchShown); renderAlertNote(message);
+  try {
+    if (x.kind === 'launch') await A.toggle({ id: x.id, ...x.item }); else { await A.follow(x.id, x.name, []); dropExtra(x.id); }
+  } catch (err) { message = err.message; }
+  rowNote = {}; renderAlertNote(message); if (launchShown[0]) renderLaunches(...launchShown); renderFound();
 }
 async function onAlertTest() {
   $('#alertTest').disabled = true;
@@ -400,7 +420,7 @@ function renderLaunches(entry, failed) {
       <span class="sub">${esc([l.rocket, l.provider].filter(Boolean).join(' · '))}</span>
       <span class="sub">${esc([l.pad, l.place].filter(Boolean).join(', '))}</span>
       ${l.watch ? `<a class="watch small" href="${esc(l.watch)}" target="_blank" rel="noopener">${l.live ? '● Watch live' : 'Webcast'}</a>` : ''}</span>
-      <span class="right">${A.HELPER && l.net > now ? `<button type="button" class="bell" data-bell="${esc(l.id)}" aria-pressed="${A.isOn(l.id)}" aria-label="Alert me before ${esc(l.mission)}">${A.isOn(l.id) ? '🔔' : '🔕'}</button>` : ''}${firm ? `<span class="mono cd" data-net="${l.net}">${L.countdown(l.net, now)}</span>` : ''}<span class="sub">${esc(when)}</span></span></li>`;
+      <span class="right">${A.HELPER && l.net > now ? `<button type="button" class="bell" data-bell="${esc(l.id)}" aria-pressed="${A.isOn(l.id)}" aria-label="Alert me before ${esc(l.mission)}"${rowNote.id === l.id && /…/.test(rowNote.text) ? ' disabled' : ''}>${A.isOn(l.id) ? '🔔' : '🔕'}</button>` : ''}${firm ? `<span class="mono cd" data-net="${l.net}">${L.countdown(l.net, now)}</span>` : ''}<span class="sub">${esc(when)}</span></span></li>${rowNote.id === l.id ? `<li class="rownote small" role="status">${esc(rowNote.text)}</li>` : ''}`;
   }).join('') || (entry ? '<li class="muted">No launches listed right now.</li>' : '');
 }
 function tickCountdowns() {
@@ -618,6 +638,7 @@ async function boot() {
   $('#findInfo').addEventListener('click', (e) => { if (e.target.closest('#followBtn')) onFollow(); });
   $('#launchList').addEventListener('click', onLaunchTap);
   $('#alertTest').addEventListener('click', onAlertTest);
+  $('#alertList').addEventListener('click', onAlertOff);
   renderAlertNote();
   if (A.HELPER) A.prepare().catch((e) => console.warn('alerts', e.message));
   loadLaunches();
