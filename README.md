@@ -62,3 +62,7 @@ node tests/launches.test.mjs
 
 CelesTrak asks apps not to download the same group more than once every 2 hours; the app caches for 4. Your location is
 rounded to about 100 m, kept only on the phone, and never sent anywhere (place search sends only the town you type to Open-Meteo).
+
+## Licence
+
+[MIT](LICENSE). The bundled satellite.js has its own MIT licence, in `app/vendor/satellite/LICENSE.txt`.
