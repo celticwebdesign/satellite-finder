@@ -2,7 +2,7 @@
 # Camera, compass and location only work on https, and only for this site.
 
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' https://celestrak.org https://geocoding-api.open-meteo.com https://ll.thespacedevs.com https://satellite-finder-alerts.green-math-3622.workers.dev; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'self' https://celestrak.org https://api.open-meteo.com https://geocoding-api.open-meteo.com https://ll.thespacedevs.com https://satellite-finder-alerts.green-math-3622.workers.dev; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
   Referrer-Policy: strict-origin-when-cross-origin
   X-Content-Type-Options: nosniff
   Permissions-Policy: camera=(self), geolocation=(self), accelerometer=(self), gyroscope=(self), magnetometer=(self), microphone=()

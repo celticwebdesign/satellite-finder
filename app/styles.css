@@ -76,3 +76,15 @@ input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); f
 .list .bell:disabled { opacity: .3; }
 #findNote:empty, #followNote:empty { display: none; }
 #findInfo h3 { font-size: 1rem; margin: 10px 0 4px; } #findInfo p { margin: 6px 0; } #followBtn { width: 100%; margin-top: 8px; }
+
+/* red night mode: a red sheet over everything (lists, maps, photos, camera) lets only red light through */
+body.night::after { content: ''; position: fixed; inset: 0; z-index: 50; background: #f00; mix-blend-mode: multiply; pointer-events: none; }
+body.night { --muted: #cfcfcf; --line: #3a2030; }
+body.night #video { filter: grayscale(1) brightness(.45); }
+.chip[aria-pressed=true] { border-color: #fff; background: #5a1010; }
+.bar h1 { flex: 1; } .bar { align-items: center; }
+.dot.sky { background: #ff9d6e; }
+#pickSpot { display: block; margin: 0 auto 12px; } #camSpot { width: 100%; margin-top: 10px; }
+.list .spot { margin-top: 6px; width: auto; }
+#alignBtn { margin: 0 0 10px; } #tonightMore, #logMore { width: 100%; margin-top: 8px; }
+.btn:disabled { opacity: .6; cursor: default; }

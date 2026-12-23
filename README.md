@@ -1,5 +1,7 @@
 # Sat Finder
 
+**Use it here: https://satellite-finder.pages.dev** (best on a phone)
+
 Point your phone at the sky and see which satellites are there, labelled over the camera view.
 Also: a sky chart of everything overhead now, and the next times the ISS, Tiangong and Hubble pass over
 while you can actually see them (sunlit satellite, dark sky).
@@ -21,6 +23,17 @@ while you can actually see them (sunlit satellite, dark sky).
 - **Photos:** picking a satellite shows a picture of it, or of its type (most of the list is used rocket stages, so those show
   the rocket). They're small copies from Wikimedia Commons, bundled in `app/photos/` with credits in `app/data/photos.json`,
   so no other site learns what you tap. Rebuild or add more with `python3 tools/build_photos.py` (macOS).
+- **Tonight:** every pass of the bright satellites you could see from now until dawn (sunlit, dark sky, 10° up, a minute or
+  longer). The data has no brightness figures, so the best 8 are picked by rule: the space stations first, then the closest.
+  The calculations are in `app/tonight.js`, tested in `tests/tonight.test.mjs`.
+- **Cloud cover:** [Open-Meteo](https://open-meteo.com/)'s hourly forecast (no key) beside each pass in the next 7 days,
+  downloaded at most hourly.
+- **Moon and planets:** on the map and in the camera view, worked out on the phone in `app/planets.js` from JPL's approximate
+  orbits. `tests/planets.test.mjs` checks them against NASA's Horizons: all within 0.1° on the dates tried.
+- **Lining up the compass:** in the camera view, tap ⚙︎, put the ring on the real Moon (or a bright planet) and tap the button.
+- **Red night mode:** a red layer over everything, camera included, so the screen doesn't spoil your night vision.
+- **Spotted it:** logs a satellite you've seen, while it's up or for 30 minutes after a pass in the Tonight list. Kept only on the
+  phone, so deleting the app or clearing its data loses it.
 - **Find a satellite:** searches the bright ones by name, then CelesTrak's whole public catalogue (by name or number), and lists
   the passes you could see in the next 10 days (sunlit, dark sky, at least 10° up, a minute or longer). If its orbit never
   reaches your sky, it says so: Hubble, for example, never rises over Cornwall.
@@ -88,12 +101,15 @@ node tests/sky.test.mjs
 node tests/launches.test.mjs
 node tests/photos.test.mjs
 node tests/alerts.test.mjs
+node tests/planets.test.mjs
+node tests/tonight.test.mjs
 ```
 
 ## Data use
 
-CelesTrak asks apps not to download the same group more than once every 2 hours; the app caches for 4. Your location is
-rounded to about 100 m, kept only on the phone, and never sent anywhere (place search sends only the town you type to Open-Meteo).
+CelesTrak asks apps not to download the same group more than once every 2 hours; the app caches for 4. Your location is kept on
+the phone, rounded to about 100 m. The only place it's sent is Open-Meteo, for the cloud forecast, rounded to 0.1° (about 10 km).
+Place search sends Open-Meteo the town you type.
 
 ## Licence
 

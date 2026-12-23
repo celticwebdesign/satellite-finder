@@ -3,6 +3,8 @@ import * as sat from './vendor/satellite/index.js';
 import * as S from './sky.js?v=5';
 import * as L from './launches.js?v=1';
 import * as A from './alerts.js?v=4';
+import * as T from './tonight.js?v=1';
+import { bodies } from './planets.js?v=1';
 import { photoFor, isRocketBody } from './photos.js?v=1';
 
 const $ = (s) => document.querySelector(s);
@@ -57,7 +59,7 @@ async function loadGroup(g) {
   }
 }
 
-const st = { loc: store.get('loc'), sats: [], now: [], sun: null, selected: null, passes: null, dataT: 0,
+const st = { loc: store.get('loc'), sats: [], now: [], sky: [], sun: null, selected: null, passes: null, dataT: 0,
   nudge: store.get('nudge') || 0, fov: store.get('fov') || 64, basis: null, compass: null };
 
 async function loadSats() {
@@ -101,7 +103,9 @@ function look(s, date, obs, gmst, sun) {
 }
 
 function computeNow() {
-  if (!st.loc || !st.sats.length) return;
+  if (!st.loc) return;
+  st.sky = bodies(Date.now(), st.loc.lat, st.loc.lon).map((b) => ({ ...b, id: `sky:${b.name}` }));
+  if (!st.sats.length) return;
   const date = new Date(), obs = observer(), gmst = sat.gstime(date);
   const sun = (st.sun = sunAt(date, obs, gmst));
   const out = [];
@@ -116,18 +120,25 @@ function computeNow() {
   st.now = out;
 }
 
+const MOON = '#f4efdc', PLANET = '#ff9d6e';
+const bodyCol = (b) => (b.name === 'Moon' ? MOON : PLANET);
+const bodyUp = (id) => st.sky.find((b) => b.id === id && b.el > 0);
+const bodyNote = (b) => (b.name === 'Moon' ? `The ${b.phase}, ${Math.round(b.lit)}% lit`
+  : b.fromSun < 12 ? 'Planet. Too close to the Sun to see: don’t look for it' : st.sun && st.sun.el > -4 ? 'Planet. The sky is too bright to see it now' : 'Planet. Looks like a bright star that doesn’t move');
+
 /* ------------------------------------------------------------------ passes */
 /** When a satellite passes over, and the part of each pass you could see (it's sunlit and the sky is dark). */
-function passesOf(s, days) {
-  const obs = observer(), start = Date.now(), end = start + days * 86400e3;
+const passesOf = (s, days) => passesBetween(s, Date.now(), Date.now() + days * 86400e3);
+function passesBetween(s, start, end, step = 30000) {
+  const obs = observer();
   const elAt = (t) => { const d = new Date(t); const l = look(s, d, obs, sat.gstime(d), null); return l ? l.el : -90; };
-  return S.findPasses(elAt, start, end, { minEl: 10 }).map((p) => {
+  return S.findPasses(elAt, start, end, { minEl: 10, step }).map((p) => {
     let vis = null;
     for (let t = p.rise; t <= p.set; t += 15000) {
       const d = new Date(t), gmst = sat.gstime(d), sun = sunAt(d, obs, gmst), l = look(s, d, obs, gmst, sun);
       if (l && l.lit && sun.el < -6) {
-        if (!vis) vis = { from: t, fromAz: l.az, maxEl: l.el, to: t, toAz: l.az };
-        vis.to = t; vis.toAz = l.az; vis.maxEl = Math.max(vis.maxEl, l.el);
+        if (!vis) vis = { from: t, fromAz: l.az, maxEl: l.el, to: t, toAz: l.az, range: l.range };
+        vis.to = t; vis.toAz = l.az; vis.maxEl = Math.max(vis.maxEl, l.el); vis.range = Math.min(vis.range, l.range);
       }
     }
     if (vis && vis.to - vis.from < 60e3) vis = null; // a few seconds isn't worth going outside for
@@ -139,17 +150,102 @@ function computePasses() {
   st.passes = st.sats.filter((x) => PASS_IDS[x.id]).flatMap((s) => passesOf(s, 3)).filter((p) => p.vis).sort((a, b) => a.vis.from - b.vis.from);
 }
 
+/* ------------------------------------------------------------------ tonight */
+const HOUR = 3600e3, SPOT_AFTER = 30 * 60e3, TOP = 8; // you can still log a pass for half an hour after it ends
+let tonight = null, tonightRun = 0, tonightAll = false, cloud = null;
+/** Every bright satellite's passes until dawn. Worked out a few at a time, so the page doesn't freeze. */
+async function computeTonight() {
+  const run = ++tonightRun;
+  if (!st.loc || !st.sats.length) return;
+  const obs = observer(), sunEl = (t) => { const d = new Date(t); return sunAt(d, obs, sat.gstime(d)).el; };
+  const night = T.nightWindow(Date.now(), sunEl);
+  tonight = { night, list: null }; renderTonight();
+  if (!night) return;
+  const start = night.now ? night.from - SPOT_AFTER : night.from, list = [];
+  let t0 = performance.now();
+  for (const s of st.sats) {
+    if (s.group !== 'visual' && s.group !== 'followed' && !PASS_IDS[s.id]) continue;
+    list.push(...passesBetween(s, start, night.to, 60000).filter((p) => p.vis));
+    if (performance.now() - t0 > 24) { await new Promise((go) => { setTimeout(go, 0); }); if (run !== tonightRun) return; t0 = performance.now(); }
+  }
+  tonight.list = T.bestPasses(list, PASS_IDS);
+  renderTonight();
+}
+const cloudTag = (t) => { const c = T.cloudText(T.cloudAt(cloud, t)); return c && `<span class="sub">${c}</span>`; };
+let tonightShown = '';
+function renderTonight() {
+  const now = Date.now(), n = tonight && tonight.night;
+  let note = !st.loc ? 'Set your location in Settings to see tonight’s passes.' : !tonight ? 'Working it out…' : !n ? 'It doesn’t get dark enough here in the next 24 hours.' : '', html = '';
+  if (n) {
+    note = `Dark ${n.now ? 'now, until' : `from ${fmtTime(n.from)} to`} ${fmtTime(n.to)}. `;
+    const left = tonight.list && tonight.list.filter((p) => p.vis.to > now - SPOT_AFTER);
+    if (!left) note += 'Working out the passes…';
+    else {
+      const show = (tonightAll ? left : left.slice(0, TOP)).slice().sort((a, b) => a.vis.from - b.vis.from), log = getLog();
+      note += left.length ? `${left.length} pass${left.length === 1 ? '' : 'es'} you could see${left.length > TOP && !tonightAll ? `. These ${TOP} should be the best` : ''}, if the sky is clear.` : 'No more passes you could see before dawn.';
+      html = show.map((p) => `<li><span><span class="name">${esc(p.s.name)}</span>${p.vis.from <= now && p.vis.to >= now ? '<span class="tag vis">now</span>' : ''}
+          <span class="sub">${isRocketBody(p.s.raw) ? 'Used rocket stage. ' : ''}${S.compass(p.vis.fromAz)} → ${S.compass(p.vis.toAz)}, up to ${Math.round(p.vis.maxEl)}°</span>${p.vis.from <= now ? spotHTML(p.s, log, now) : ''}</span>
+        <span class="right">${fmtTime(p.vis.from)}<span class="sub">until ${fmtTime(p.vis.to)}</span>${cloudTag(p.vis.from)}</span></li>`).join('');
+      $('#tonightMore').hidden = left.length <= TOP; $('#tonightMore').textContent = tonightAll ? 'Show only the best' : `Show all ${left.length}`;
+    }
+  }
+  if (!html) $('#tonightMore').hidden = true;
+  $('#tonightNote').textContent = note;
+  if (html !== tonightShown) { tonightShown = html; $('#tonightList').innerHTML = html; } // left alone between changes, so buttons don't move under a finger
+}
+async function loadCloud() {
+  if (!st.loc) return;
+  const key = T.cloudKey(st.loc), saved = store.get('cloud'), ours = saved && saved.key === key ? saved : null;
+  cloud = ours && Date.now() - ours.t < 12 * HOUR ? ours : null;
+  if (!ours || Date.now() - ours.t > HOUR) {
+    try { const c = { ...T.slimCloud(await fetchJSON(T.cloudURL(st.loc))), t: Date.now(), key }; if (key !== T.cloudKey(st.loc)) return; cloud = c; store.set('cloud', c); }
+    catch (e) { console.warn('cloud', e.message); }
+  }
+  renderTonight(); renderMain(); if (found) renderFound();
+}
+
+/* ------------------------------------------------------------------ satellites you've spotted (kept on the phone) */
+const getLog = () => store.get('log') || [];
+let logAll = false;
+const spotHTML = (s, log, now) => (T.justSpotted(log, s.id, now) ? '<span class="sub">✓ In your log</span>' : `<button type="button" class="off spot" data-spot="${s.id}">👁 Spotted it</button>`);
+function spot(id) {
+  const s = st.sats.find((x) => x.id === id); if (!s) return;
+  if (!store.set('log', T.addSpotted(getLog(), s, Date.now(), st.loc && st.loc.name !== 'Your location' ? st.loc.name : ''))) $('#logNote').textContent = 'Couldn’t save that: this browser isn’t keeping data.';
+  renderLog(); renderTonight(); renderSpot($('#pickSpot'), pickedNow()); renderSpot($('#camSpot'), camSat);
+}
+/** The button for one satellite: only while it's up and could be seen. */
+function renderSpot(btn, x) {
+  btn.hidden = !(x && x.s && x.status === 'vis'); if (btn.hidden) return;
+  const done = T.justSpotted(getLog(), x.s.id, Date.now()), text = done ? '✓ In your log' : '👁 Spotted it';
+  btn.dataset.spot = x.s.id; btn.disabled = done; if (btn.textContent !== text) btn.textContent = text;
+}
+function renderLog() {
+  const log = getLog(), kinds = new Set(log.map((x) => x.id)).size;
+  $('#logCount').textContent = log.length ? `(${log.length})` : '';
+  $('#logNote').textContent = log.length ? `${kinds} different satellite${kinds === 1 ? '' : 's'} so far. Kept only on this phone.`
+    : 'None yet. When you see one, tap “Spotted it”: under the sky map, in the camera view, or in the Tonight list.';
+  $('#logList').innerHTML = (logAll ? log : log.slice(0, 5)).map((x) => `<li><span><span class="name">${esc(x.name)}</span><span class="sub">${fmtDay(x.t)} ${fmtTime(x.t)}${x.place ? `, ${esc(x.place)}` : ''}</span></span>
+    <button type="button" class="off" data-unspot="${x.t}-${x.id}" aria-label="Remove ${esc(x.name)} from your log">Remove</button></li>`).join('');
+  $('#logMore').hidden = log.length <= 5; $('#logMore').textContent = logAll ? 'Show fewer' : `Show all ${log.length}`;
+}
+
+/* ------------------------------------------------------------------ red night mode */
+function setNight(on) {
+  document.body.classList.toggle('night', on); store.set('night', on);
+  for (const b of [$('#nightBtn'), $('#camNight')]) b.setAttribute('aria-pressed', on);
+}
+
 /* ------------------------------------------------------------------ main view */
 const fmtTime = (t) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const fmtDay = (t) => {
   const d = new Date(t), today = new Date(); const diff = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date(today).setHours(0, 0, 0, 0)) / 86400e3);
-  return diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  return diff === 0 ? 'Today' : diff === -1 ? 'Yesterday' : diff === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 };
 const km = (x) => `${Math.round(x).toLocaleString('en-GB')} km`;
 
 function renderMain() {
   $('#where').textContent = st.loc ? st.loc.name : '';
-  if (!st.loc) { $('#skyNote').textContent = 'Set your location below to see the sky.'; drawChart(); return; }
+  if (!st.loc) { $('#skyNote').textContent = 'Set your location below to see the sky.'; drawChart(); renderTonight(); return; }
   const up = st.now.filter((x) => x.el > 0);
   const sunEl = st.sun ? st.sun.el : 0;
   $('#skyNote').textContent = sunEl > -6
@@ -167,7 +263,7 @@ function renderMain() {
     $('#passList').innerHTML = st.passes.slice(0, 8).map((p) => `<li>
         <span><span class="name">${esc(PASS_IDS[p.s.id])}</span> <span class="muted">${fmtDay(p.vis.from)}</span>
         <span class="sub">${S.compass(p.vis.fromAz)} → ${S.compass(p.vis.toAz)}, up to ${Math.round(p.vis.maxEl)}°, about ${Math.max(1, Math.round((p.vis.to - p.vis.from) / 60e3))} min</span></span>
-        <span class="right">${fmtTime(p.vis.from)}<span class="sub">until ${fmtTime(p.vis.to)}</span></span></li>`).join('')
+        <span class="right">${fmtTime(p.vis.from)}<span class="sub">until ${fmtTime(p.vis.to)}</span>${cloudTag(p.vis.from)}</span></li>`).join('')
       || '<li class="muted">No visible passes in the next 3 days (they need a dark sky and a sunlit satellite).</li>';
   }
 }
@@ -178,7 +274,14 @@ const lightText = (x) => (x.status === 'dim' ? 'in Earth’s shadow' : x.status 
 function select(id) { st.selected = id === st.selected ? null : id; renderMain(); }
 
 /** The line under the map about the picked satellite. */
+const pickedNow = () => st.now.find((n) => n.s.id === st.selected && n.el > 0);
 function renderPick() {
+  const b = st.sky.find((n) => n.id === st.selected);
+  renderSpot($('#pickSpot'), pickedNow());
+  if (b) {
+    $('#pick').innerHTML = b.el > 0 ? `<b>${b.name}</b> · ${Math.round(b.el)}° up in the ${S.compass(b.az)}<span class="sub">${bodyNote(b)}</span>` : `<b>${b.name}</b> <span class="muted">has set.</span>`;
+    renderPhoto(null); return;
+  }
   const x = st.now.find((n) => n.s.id === st.selected && n.el > 0), s = x ? x.s : st.sats.find((n) => n.id === st.selected);
   $('#pick').innerHTML = x ? `<b>${esc(s.name)}</b> · ${Math.round(x.el)}° up in the ${S.compass(x.az)}
       <span class="sub">${lightText(x)} · ${km(x.height)} up · ${km(x.range)} away</span>
@@ -232,6 +335,16 @@ function drawChart() {
       const p = S.chartXY(l.az, l.el, cx, cy, r); first ? g.moveTo(p.x, p.y) : g.lineTo(p.x, p.y); first = false;
     }
     g.stroke(); g.setLineDash([]);
+  }
+  g.font = '600 18px system-ui';
+  for (const b of st.sky) {
+    if (b.el < 0) continue;
+    const p = S.chartXY(b.az, b.el, cx, cy, r), size = b.name === 'Moon' ? 12 : 6;
+    chartDots.push({ ...p, id: b.id });
+    g.fillStyle = bodyCol(b); g.beginPath(); g.arc(p.x, p.y, size, 0, 2 * Math.PI); g.fill();
+    if (b.id === st.selected) { g.strokeStyle = '#ffd34d'; g.lineWidth = 3; g.beginPath(); g.arc(p.x, p.y, size + 8, 0, 2 * Math.PI); g.stroke(); }
+    const gap = size + (b.id === st.selected ? 14 : 6), flip = p.x + gap + g.measureText(b.name).width > W - 4;
+    g.textAlign = flip ? 'right' : 'left'; g.fillText(b.name, p.x + (flip ? -gap : gap), p.y);
   }
   for (const x of [...st.now].reverse()) {
     if (x.el < 0) continue;
@@ -304,7 +417,7 @@ function renderFound(message) {
     : `${up ? `<p>It’s up now: ${Math.round(up.el)}° up in the ${S.compass(up.az)}.</p>` : ''}
       ${seen.length ? `<p>Passes you could see in the next ${FIND_DAYS} days, if the sky is clear:</p>
       <ul class="list">${seen.slice(0, 5).map((p) => `<li><span><span class="name">${fmtDay(p.vis.from)}</span><span class="sub">${S.compass(p.vis.fromAz)} → ${S.compass(p.vis.toAz)}, up to ${Math.round(p.vis.maxEl)}°</span></span>
-        <span class="right">${fmtTime(p.vis.from)}<span class="sub">until ${fmtTime(p.vis.to)}</span></span></li>`).join('')}</ul>${seen.length > 5 ? `<p class="small muted">And ${seen.length - 5} more.</p>` : ''}`
+        <span class="right">${fmtTime(p.vis.from)}<span class="sub">until ${fmtTime(p.vis.to)}</span>${cloudTag(p.vis.from)}</span></li>`).join('')}</ul>${seen.length > 5 ? `<p class="small muted">And ${seen.length - 5} more.</p>` : ''}`
       : `<p>It passes over ${passes.length} time${passes.length === 1 ? '' : 's'} in the next ${FIND_DAYS} days, but none you could see: it’s either daylight or the satellite is in Earth’s shadow. The next is ${fmtDay(passes[0].rise)} at ${fmtTime(passes[0].rise)}.</p>`}
       ${s.group === 'found' ? '<p class="small muted">Many satellites are too faint to see without binoculars, even on a good pass.</p>' : ''}`}
     ${A.HELPER && !noPlace && (on || top >= 0.5) ? `<button type="button" class="btn" id="followBtn" aria-pressed="${on}">${on ? '🔔 Alerts on: tap to turn off' : '🔕 Alert me before passes I could see'}</button>` : ''}
@@ -478,6 +591,7 @@ function stopCamera() {
   renderMain();
 }
 
+let camSat = null; // the satellite the card is about, for "Spotted it"
 let camDots = [], camPick = null; // dots as last drawn, and the satellite tapped in the camera view
 /** Tap a dot to see what it is; tap it again, or an empty bit of sky, to close it. */
 function tapCamera(e) {
@@ -490,11 +604,26 @@ function pickInCamera(id) {
   camPick = id;
   const s = st.sats.find((x) => x.id === id), box = $('#camPhoto');
   box.hidden = !s; box.innerHTML = photoHTML(s);
-  $('#camClose').hidden = !s;
+  $('#camClose').hidden = id === null;
   renderMain();
 }
 let camTextShown = '';
 const camText = (html) => { if (html !== camTextShown) { camTextShown = html; $('#camText').innerHTML = html; } };
+
+/** Set the compass nudge from something whose place we know exactly: the Moon if it's up, else the brightest planet. */
+const alignTo = () => st.sky.find((b) => b.el > 5 && b.el < 75 && (b.name === 'Moon' ? b.lit > 3 : b.name !== 'Mercury' && b.fromSun > 20 && st.sun && st.sun.el < -6));
+function renderAlign() {
+  const b = alignTo();
+  $('#alignBtn').hidden = !b; if (b) $('#alignBtn').textContent = `${b.name === 'Moon' ? 'The Moon' : b.name} is in my ring now`;
+  $('#alignNote').textContent = b ? `Quickest way: point the ring at the real ${b.name === 'Moon' ? 'Moon' : b.name}, then tap this.` : 'Line up the N/E/S/W marks with a landmark you know. When the Moon is up you can line up with that instead.';
+}
+function setNudge(v) { st.nudge = v; $('#nudge').value = v; $('#nudgeOut').textContent = `${v}°`; store.set('nudge', v); }
+function onAlign() {
+  const b = alignTo(); if (!b || !st.basis) return;
+  const off = Math.round(((b.az - S.azEl(st.basis.fwd).az + 540) % 360) - 180);
+  if (Math.abs(off) > 30) { $('#alignNote').textContent = `That’s ${Math.abs(off)}° out, too far to be right. Check the ring is on ${b.name === 'Moon' ? 'the Moon' : b.name}, or wave the phone in a figure of eight and try again.`; return; }
+  setNudge(off); $('#alignNote').textContent = `✓ Lined up (${off > 0 ? '+' : ''}${off}°).`;
+}
 
 function loop() {
   raf = requestAnimationFrame(loop);
@@ -505,6 +634,7 @@ function loop() {
   g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H); camDots = [];
   if (!st.basis) {
     $('#aimText').textContent = 'Waiting for compass…';
+    renderSpot($('#camSpot'), camSat = null);
     camText(`<p class="small">${st.compass === null ? 'Move the phone in a figure of eight to wake the compass. If nothing happens, this phone or browser doesn’t share its compass with web pages.' : ''}</p>`);
     return;
   }
@@ -526,9 +656,25 @@ function loop() {
   // Centre ring.
   g.strokeStyle = 'rgba(255,255,255,.5)'; g.lineWidth = 1.5; g.beginPath(); g.arc(W / 2, H / 2, 22, 0, 2 * Math.PI); g.stroke();
 
+  // The Moon and planets.
+  let best = null;
+  g.font = '700 14px system-ui'; g.textBaseline = 'middle';
+  for (const m of st.sky) {
+    if (m.el < -1) continue;
+    const dir = S.enu(m.az, m.el), p = S.project(dir, b, W, H, fov), off = S.offAim(dir, b), size = m.name === 'Moon' ? 13 : 6;
+    if (off < 8 && (!best || off < best.off)) best = { m, off };
+    if (!p || !p.onScreen) continue;
+    camDots.push({ x: p.x, y: p.y, id: m.id });
+    // Rings, not discs, so the real Moon or planet shows through and you can see how well they line up.
+    g.strokeStyle = bodyCol(m); g.lineWidth = 2.5; g.beginPath(); g.arc(p.x, p.y, size, 0, 2 * Math.PI); g.stroke();
+    if (m.id === st.selected) { g.strokeStyle = '#ffd34d'; g.lineWidth = 2; g.beginPath(); g.arc(p.x, p.y, size + 7, 0, 2 * Math.PI); g.stroke(); }
+    const gap = size + (m.id === st.selected ? 13 : 6), flip = p.x + gap + g.measureText(m.name).width > W - 4, lx = flip ? p.x - gap : p.x + gap;
+    g.textAlign = flip ? 'right' : 'left';
+    g.fillStyle = 'rgba(0,0,0,.55)'; g.fillText(m.name, lx + 1, p.y + 1); g.fillStyle = bodyCol(m); g.fillText(m.name, lx, p.y);
+  }
+
   // Satellites.
   const col = { vis: '#ffd34d', lit: '#e6ecf8', dim: '#7f9ad8' };
-  let best = null;
   for (const x of st.now) {
     if (x.el < -1) continue;
     const dir = S.enu(x.az, x.el), p = S.project(dir, b, W, H, fov);
@@ -550,7 +696,7 @@ function loop() {
     }
   }
   // Arrow to the selected satellite (or the ISS) when it's up but off-screen.
-  const target = st.now.find((x) => x.s.id === st.selected && x.el > 0) || st.now.find((x) => x.s.id === 25544 && x.el > 0);
+  const target = bodyUp(st.selected) || st.now.find((x) => x.s.id === st.selected && x.el > 0) || st.now.find((x) => x.s.id === 25544 && x.el > 0);
   if (target) {
     const dir = S.enu(target.az, target.el), p = S.project(dir, b, W, H, fov);
     if (!p || !p.onScreen) {
@@ -559,11 +705,18 @@ function loop() {
       g.fillStyle = '#ffd34d'; g.beginPath(); g.moveTo(18, 0); g.lineTo(-10, -12); g.lineTo(-4, 0); g.lineTo(-10, 12); g.closePath(); g.fill();
       g.restore();
       g.font = '700 14px system-ui'; g.textAlign = 'center'; g.fillStyle = '#ffd34d';
-      g.fillText(PASS_IDS[target.s.id] || target.s.name, ax - v.x * 30, ay - v.y * 30 + (v.y > 0 ? -12 : 14));
+      g.fillText(target.s ? PASS_IDS[target.s.id] || target.s.name : target.name, ax - v.x * 30, ay - v.y * 30 + (v.y > 0 ? -12 : 14));
     }
   }
-  // The card: the tapped satellite if there is one, else whatever is in the ring.
+  // The card: whatever was tapped, else whatever is in the ring.
+  const body = camPick !== null ? st.sky.find((n) => n.id === camPick) : best && best.m;
+  if (body) {
+    renderSpot($('#camSpot'), camSat = null);
+    camText(body.el > 0 || camPick === null ? `<b>${body.name}</b><div class="small muted">${bodyNote(body)} · ${Math.round(body.el)}° up in the ${S.compass(body.az)}</div>` : `<b>${body.name} has set.</b>`);
+    return;
+  }
   const picked = camPick !== null && st.now.find((n) => n.s.id === camPick && n.el > 0), x = camPick !== null ? picked : best && best.x;
+  renderSpot($('#camSpot'), camSat = x || null);
   if (camPick !== null && !picked) { camText('<b>That satellite has gone below the horizon.</b>'); return; }
   camText(x ? `<b>${esc(x.s.name)}</b> ${x.status === 'vis' ? '<span class="tag vis">should be visible</span>' : ''}
       <div class="small muted">${x.status === 'dim' ? 'In Earth’s shadow: dark, you won’t see it' : x.status === 'lit' ? 'Sunlit, but the sky is too bright' : 'Sunlit: look for a steady moving star'}
@@ -616,17 +769,26 @@ async function findPlace(q) {
 let tick = 0;
 async function refresh(passesToo) {
   computeNow(); renderMain();
-  if (passesToo) { st.passes = null; $('#passList').innerHTML = '<li class="muted">Working out passes…</li>'; setTimeout(() => { computePasses(); renderMain(); if (found) showFound(found.s); refreshFollowed().catch((e) => console.warn('alerts', e.message)); }, 30); }
+  if (passesToo) { tonight = null; renderTonight(); loadCloud(); }
+  if (passesToo) { st.passes = null; $('#passList').innerHTML = '<li class="muted">Working out passes…</li>'; setTimeout(() => { computePasses(); renderMain(); if (found) showFound(found.s); refreshFollowed().catch((e) => console.warn('alerts', e.message)); computeTonight(); }, 30); }
 }
 async function boot() {
+  setNight(!!store.get('night'));
+  for (const id of ['#nightBtn', '#camNight']) $(id).addEventListener('click', () => setNight(!document.body.classList.contains('night')));
+  for (const id of ['#tonightList', '#pickSpot', '#camSpot']) $(id).addEventListener('click', (e) => { const b = e.target.closest('[data-spot]'); if (b) spot(+b.dataset.spot); });
+  $('#tonightMore').addEventListener('click', () => { tonightAll = !tonightAll; renderTonight(); });
+  $('#logMore').addEventListener('click', () => { logAll = !logAll; renderLog(); });
+  $('#logList').addEventListener('click', (e) => { const b = e.target.closest('[data-unspot]'); if (b) { store.set('log', getLog().filter((x) => `${x.t}-${x.id}` !== b.dataset.unspot)); renderLog(); renderTonight(); renderPick(); } });
+  renderLog();
   $('#grpRecent').checked = !!store.get('recent');
   $('#nudge').value = st.nudge; $('#nudgeOut').textContent = `${st.nudge}°`;
   $('#fov').value = st.fov; $('#fovOut').textContent = `${st.fov}°`;
   $('#startCam').addEventListener('click', startCamera);
   $('#camBack').addEventListener('click', stopCamera);
-  $('#camSettings').addEventListener('click', () => { $('#calib').hidden = !$('#calib').hidden; });
+  $('#camSettings').addEventListener('click', () => { $('#calib').hidden = !$('#calib').hidden; renderAlign(); });
+  $('#alignBtn').addEventListener('click', onAlign);
   $('#calibDone').addEventListener('click', () => { $('#calib').hidden = true; });
-  $('#nudge').addEventListener('input', (e) => { st.nudge = +e.target.value; $('#nudgeOut').textContent = `${st.nudge}°`; store.set('nudge', st.nudge); });
+  $('#nudge').addEventListener('input', (e) => setNudge(+e.target.value));
   $('#fov').addEventListener('input', (e) => { st.fov = +e.target.value; $('#fovOut').textContent = `${st.fov}°`; store.set('fov', st.fov); });
   renderLocNote();
   $('#useGps').addEventListener('click', useGps);
@@ -669,6 +831,8 @@ async function boot() {
     if (!$('#cam').hidden) computeNow();
     else if (tick % 8 === 0) { computeNow(); renderMain(); }
     if ($('#cam').hidden && tick % 4 === 0) tickCountdowns();
+    if (tick % 40 === 0) { renderTonight(); if (tonight && tonight.night && tonight.list && Date.now() > tonight.night.to) computeTonight(); }
+    if (cloud && tick % 240 === 0 && Date.now() - cloud.t > HOUR) loadCloud();
     if (tick % 14400 === 0) loadLaunches(); // hourly while the app stays open
   }, 250);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');

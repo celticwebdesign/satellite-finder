@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="styles.css?v=8">
+<link rel="stylesheet" href="styles.css?v=9">
 </head>
 <body>
 <!-- Camera view: live video with satellites drawn over it -->
@@ -21,11 +21,13 @@
   <div class="hud top">
     <button id="camBack" class="chip" type="button" aria-label="Back to the list">‹ List</button>
     <span id="aimText" class="chip mono"></span>
+    <button id="camNight" class="chip" type="button" aria-label="Red night mode" aria-pressed="false">🔴</button>
     <button id="camSettings" class="chip" type="button" aria-label="Adjust">⚙︎</button>
   </div>
   <div id="camCard" class="hud bottom card">
     <button id="camClose" class="chip" type="button" aria-label="Close" hidden>✕</button>
     <div id="camText"></div>
+    <button id="camSpot" class="btn" type="button" hidden></button>
     <figure id="camPhoto" class="small" hidden></figure>
   </div>
   <div id="calib" class="hud calib card" hidden>
@@ -33,7 +35,8 @@
       <input id="nudge" type="range" min="-30" max="30" step="1" value="0"></label>
     <label>Camera view width <output id="fovOut">64°</output>
       <input id="fov" type="range" min="40" max="90" step="1" value="64"></label>
-    <p class="small">Line up the N/E/S/W marks with a landmark you know, or the Moon, then close this.</p>
+    <p id="alignNote" class="small" role="status"></p>
+    <button id="alignBtn" class="btn" type="button" hidden></button>
     <button id="calibDone" class="btn" type="button">Done</button>
   </div>
 </section>
@@ -43,12 +46,20 @@
   <header class="bar">
     <h1>Sat Finder</h1>
     <span id="where" class="small muted"></span>
+    <button id="nightBtn" class="chip" type="button" aria-pressed="false">🔴 Night</button>
   </header>
 
   <section class="card start">
     <button id="startCam" class="btn primary big" type="button">📷 Point at the sky</button>
-    <p class="small muted">Uses your camera, compass and location. Nothing leaves your phone.</p>
+    <p class="small muted">Uses your camera, compass and location. What the camera sees and exactly where you are stay on your phone.</p>
     <p id="msg" class="small" role="status"></p>
+  </section>
+
+  <section class="card" id="tonight">
+    <h2>Tonight</h2>
+    <p id="tonightNote" class="small muted" role="status"></p>
+    <ul id="tonightList" class="list"></ul>
+    <button id="tonightMore" class="btn" type="button" hidden></button>
   </section>
 
   <section class="card">
@@ -56,8 +67,9 @@
     <p id="skyNote" class="small muted"></p>
     <canvas id="chart" width="600" height="600" aria-label="Sky chart: the circle is the horizon, the middle is straight overhead, north at the top. The same satellites are in the list below."></canvas>
     <p id="pick" class="small pick"></p>
+    <button id="pickSpot" class="btn" type="button" hidden></button>
     <figure id="pickPhoto" class="small" hidden></figure>
-    <p class="small muted legend"><span class="dot vis"></span>Visible (sunlit, dark sky) <span class="dot lit"></span>Sunlit, sky too bright <span class="dot dim"></span>In Earth's shadow</p>
+    <p class="small muted legend"><span class="dot vis"></span>Visible (sunlit, dark sky) <span class="dot lit"></span>Sunlit, sky too bright <span class="dot dim"></span>In Earth's shadow <span class="dot sky"></span>Moon and planets</p>
   </section>
 
   <section class="card">
@@ -94,6 +106,13 @@
     <p class="small muted">To send alerts, our helper keeps an anonymous address for this phone and the launches and pass times you pick, never your location. Turn off your last alert and it's deleted.</p>
   </section>
 
+  <section class="card" id="logBox">
+    <h2>Satellites you've spotted <span id="logCount" class="muted small"></span></h2>
+    <p id="logNote" class="small muted" role="status"></p>
+    <ul id="logList" class="list"></ul>
+    <button id="logMore" class="btn" type="button" hidden></button>
+  </section>
+
   <section class="card">
     <h2>Settings</h2>
     <label class="row"><input type="checkbox" id="grpRecent"> Recent launches (new Starlink "trains" look like a string of pearls)</label>
@@ -107,12 +126,12 @@
 
   <footer class="small muted">
     Orbits from <a href="https://celestrak.org/" rel="noopener">CelesTrak</a>, worked out on your phone with
-    <a href="https://github.com/shashwatak/satellite-js" rel="noopener">satellite.js</a> (MIT). Place search by Open-Meteo. Launches from <a href="https://thespacedevs.com/llapi" rel="noopener">Launch Library 2</a> (The Space Devs).
+    <a href="https://github.com/shashwatak/satellite-js" rel="noopener">satellite.js</a> (MIT). Place search and cloud forecast by <a href="https://open-meteo.com/" rel="noopener">Open-Meteo</a>, which is sent your location only to the nearest 10 km or so. Launches from <a href="https://thespacedevs.com/llapi" rel="noopener">Launch Library 2</a> (The Space Devs).
     Pictures from Wikimedia Commons, credited under each one.
     Positions are good to a fraction of a degree for a few days after the orbit data is updated.
   </footer>
 </main>
 
-<script type="module" src="app.js?v=13"></script>
+<script type="module" src="app.js?v=14"></script>
 </body>
 </html>
