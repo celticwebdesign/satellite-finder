@@ -1,6 +1,6 @@
 /* Sat Finder: point the phone at the sky, see the satellites; plus a sky chart and the next visible passes. */
 import * as sat from './vendor/satellite/index.js';
-import * as S from './sky.js?v=2';
+import * as S from './sky.js?v=3';
 import * as L from './launches.js?v=1';
 
 const $ = (s) => document.querySelector(s);
@@ -237,13 +237,18 @@ function tickCountdowns() {
 let stream = null, raf = 0, listening = null;
 const screenAngle = () => (screen.orientation && typeof screen.orientation.angle === 'number' ? screen.orientation.angle : window.orientation || 0);
 
+let fuse = S.headingFuser();
 function onOrient(e) {
   let alpha = null;
-  if (typeof e.webkitCompassHeading === 'number' && e.webkitCompassHeading >= 0) { alpha = S.alphaFromCompass(e.webkitCompassHeading); st.compass = 'ios'; }
+  if (typeof e.webkitCompassHeading === 'number' && e.webkitCompassHeading >= 0) {
+    alpha = e.alpha == null || e.beta == null || e.gamma == null ? null
+      : fuse({ alpha: e.alpha, beta: e.beta, gamma: e.gamma, heading: e.webkitCompassHeading, t: e.timeStamp });
+    st.compass = 'ios';
+  }
   else if ((e.absolute || e.type === 'deviceorientationabsolute') && e.alpha != null) { alpha = e.alpha; st.compass = 'abs'; }
   if (alpha == null || e.beta == null || e.gamma == null) return;
   const b = S.cameraBasis(S.deviceMatrix(alpha, e.beta, e.gamma), screenAngle());
-  st.basis = S.smoothBasis(st.basis, b, 0.3);
+  st.basis = S.smoothBasis(st.basis, b, S.smoothAmount(st.basis, b));
 }
 
 async function startCamera() {
@@ -262,7 +267,7 @@ async function startCamera() {
     console.warn(e); stream = null;
     msg(window.isSecureContext ? 'Camera not available: showing the satellites on a dark sky instead.' : 'The camera only works on a secure (https) page.');
   }
-  st.basis = null; st.compass = null;
+  st.basis = null; st.compass = null; fuse = S.headingFuser();
   listening = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation';
   window.addEventListener(listening, onOrient, true);
   $('#main').hidden = true; $('#cam').hidden = false;

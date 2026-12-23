@@ -106,6 +106,62 @@ test('iPhone compass heading converts to absolute alpha', () => {
   nearAz(aim(S.alphaFromCompass(90), 90, 0).az, 90);
 });
 
+// A simulated iPhone: true camera azimuth and elevation plus roll → its alpha (with an arbitrary zero), beta, gamma.
+const phone = (az, el, roll, zero) => {
+  const f = S.enu(az, el), r0 = S.enu(az + 90, 0), u0 = S.enu(az, el + 90), c = Math.cos(roll * Math.PI / 180), s = Math.sin(roll * Math.PI / 180);
+  const X = r0.map((v, i) => v * c + u0[i] * s), Y = u0.map((v, i) => v * c - r0[i] * s), Z = f.map((v) => -v);
+  const deg = 180 / Math.PI, sg = Z[2] < 0 ? -1 : 1; // keep gamma within ±90, as phones do
+  const beta = Math.atan2(Y[2], sg * Math.hypot(X[2], Z[2])) * deg;
+  return { alpha: Math.atan2(-Y[0] * sg, Y[1] * sg) * deg + zero, beta, gamma: Math.atan2(-X[2] * sg, Z[2] * sg) * deg };
+};
+let seed = 1; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+
+test('the simulated phone aims where it should', () => {
+  for (const [az, el, roll] of [[40, 0, 5], [200, 40, -8], [300, -30, 4]]) {
+    const p = phone(az, el, roll, 0), r = aim(p.alpha, p.beta, p.gamma);
+    nearAz(r.az, az, 0.01); near(r.el, el, 0.01);
+  }
+});
+
+test('a shaky compass no longer makes the view wiggle, and a turn does not lag', () => {
+  for (const el of [-20, 3, 40]) {
+    const run = (fused) => {
+      seed = 7;
+      const fuse = S.headingFuser(); let b = null, back = 0, worst = 0, prev = null;
+      for (let i = 0; i < 900; i++) { // 15 s at 60 readings a second: 5 s still, then turn right at 12° a second
+        const az = 80 + Math.max(0, i - 300) * 0.2, p = phone(az, el, 4 * Math.sin(i / 25), 137);
+        const heading = (az + 8 * Math.sin(i / 9) + 4 * rnd() + 360) % 360;
+        const alpha = fused ? fuse({ ...p, heading, t: i * 16.7 }) : S.alphaFromCompass(heading);
+        const n = S.cameraBasis(S.deviceMatrix(alpha, p.beta, p.gamma));
+        b = S.smoothBasis(b, n, fused ? S.smoothAmount(b, n) : 0.3);
+        const got = S.azEl(b.fwd).az;
+        if (i > 300) { const step = ((got - prev + 540) % 360) - 180; if (step < 0) back -= step; worst = Math.max(worst, Math.abs(((got - az + 540) % 360) - 180)); }
+        prev = got;
+      }
+      return { back, worst };
+    };
+    const old = run(false), now = run(true);
+    console.log(`   aim ${el}°: backwards wiggle ${old.back.toFixed(0)}° → ${now.back.toFixed(1)}°, worst error ${old.worst.toFixed(1)}° → ${now.worst.toFixed(1)}°`);
+    assert.ok(now.back < old.back / 20, 'hardly ever moves backwards during a turn');
+    assert.ok(now.worst < 6, 'stays close to the true direction');
+  }
+});
+
+test('tilting past upright does not swing the view round if the compass flips', () => {
+  const fuse = S.headingFuser(); let got;
+  for (let i = 0; i < 1200; i++) {
+    const el = -40 + Math.min(90, i * 0.1), p = phone(150, el, 2, 60);
+    got = aim(fuse({ ...p, heading: el > 0 ? 330 : 150, t: i * 16.7 }), p.beta, p.gamma);
+    nearAz(got.az, 150, 6);
+  }
+});
+
+test('a wrong first reading is corrected', () => {
+  const fuse = S.headingFuser(); let p, a;
+  for (let i = 0; i < 300; i++) { p = phone(20, -30, 0, 10); a = fuse({ ...p, heading: i < 5 ? 120 : 20, t: i * 16.7 }); }
+  nearAz(aim(a, p.beta, p.gamma).az, 20, 3);
+});
+
 test('sky chart: zenith in the centre, north at the top, east on the left', () => {
   const z = S.chartXY(0, 90, 100, 100, 80); near(z.x, 100); near(z.y, 100);
   const nn = S.chartXY(0, 0, 100, 100, 80); near(nn.y, 20);

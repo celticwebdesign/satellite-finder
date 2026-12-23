@@ -13,7 +13,8 @@ while you can actually see them (sunlit satellite, dark sky).
   shadow. It's copied into `app/vendor/satellite/` (the library's own module files from npm, without its optional WASM
   part, about 170 KB), so the app needs no outside script host.
 - **Pointing:** `app/sky.js` turns the phone's compass and tilt into where the camera is looking, and sky directions into
-  screen positions. Tested in `tests/sky.test.mjs`.
+  screen positions. On iPhone, turning follows the motion sensors, which are smooth, and the noisier compass only slowly
+  corrects them towards true north, so satellites don't wiggle. Tested in `tests/sky.test.mjs`.
 - **Rocket launches:** the next six launches worldwide from [Launch Library 2](https://thespacedevs.com/llapi)
   (The Space Devs, no key), with mission, rocket, provider, pad, status in plain words, a live countdown (only when the
   time is fixed to the hour or better and the status is Go/TBC/Hold), and a link to the webcast (official first, https only).

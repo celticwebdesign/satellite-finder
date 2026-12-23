@@ -85,6 +85,41 @@ export const offAim = (dir, basis) => Math.acos(Math.max(-1, Math.min(1, dot(nor
 /** iPhone: alpha isn't tied to north, but webkitCompassHeading is (degrees clockwise from north). */
 export const alphaFromCompass = (heading) => (360 - heading) % 360;
 
+const wrap180 = (d) => ((d % 360) + 540) % 360 - 180;
+
+/** iPhone: steady the direction. The phone's own alpha comes from the gyro: smooth, and consistent with beta and gamma,
+    but not tied to north. The compass heading knows north but is noisy, and doesn't match alpha when the phone is upright.
+    So turning follows alpha, and the compass only slowly corrects the fixed difference between the two.
+    Returns update({ alpha, beta, gamma, heading, t in ms }) → alpha relative to north, or null until there's a heading. */
+export function headingFuser({ settle = 400, slow = 5000 } = {}) {
+  let offset = null, weight = 0, last = 0;
+  return ({ alpha, beta, gamma, heading, t }) => {
+    if (heading != null && heading >= 0) {
+      const upright = Math.abs(Math.cos(beta * D2R)) < 0.5, past = Math.abs(beta) > 90;
+      // Upright, alpha swings with the slightest roll, so compare the compass with where the camera points instead.
+      const own = upright ? azEl(cameraBasis(deviceMatrix(alpha, beta, gamma)).fwd).az : -alpha;
+      const measured = own - heading; // alpha + offset is relative to north
+      if (offset === null) offset = measured;
+      else {
+        let diff = wrap180(measured - offset);
+        // Tilted past upright, a compass may report the opposite direction: ignore a half-turn there.
+        if (past && Math.abs(diff) > 90) diff = wrap180(diff + 180);
+        const dt = Math.min(200, Math.max(0, t - last));
+        // Quick at first (the first readings are the roughest) and after a big disagreement, slow once settled.
+        if (Math.abs(diff) > 20) weight = 0;
+        const tau = Math.min(slow, settle + weight);
+        offset += diff * (1 - Math.exp(-dt / tau));
+        weight += dt;
+      }
+      last = t;
+    }
+    return offset === null ? null : (((alpha + offset) % 360) + 360) % 360;
+  };
+}
+
+/** How much of each new reading to take: little when nearly still (hides jitter), more in a fast turn (avoids lag). */
+export const smoothAmount = (prev, next) => (prev ? Math.min(0.35, 0.12 + offAim(next.fwd, prev) / 25) : 1);
+
 /** Sky chart (looking up, north at top, east on the LEFT as on a star map held overhead). */
 export function chartXY(az, el, cx, cy, r) {
   const d = r * (1 - Math.max(el, 0) / 90);
