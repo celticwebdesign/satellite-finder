@@ -48,8 +48,8 @@ export function smoothBasis(prev, next, k = 0.25) {
   const mix = (a, b) => norm([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]);
   const fwd = mix(prev.fwd, next.fwd);
   let up = mix(prev.up, next.up);
-  const right = norm(cross(fwd, up).map((x) => -x)); // right = up × fwd
-  up = norm(cross(right, fwd).map((x) => -x));       // up = fwd × right
+  const right = norm(cross(fwd, up)); // east = north × up
+  up = norm(cross(right, fwd));       // up = east × north
   return { fwd, right, up };
 }
 

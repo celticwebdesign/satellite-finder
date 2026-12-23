@@ -1,6 +1,6 @@
 /* Sat Finder: point the phone at the sky, see the satellites; plus a sky chart and the next visible passes. */
 import * as sat from './vendor/satellite/index.js';
-import * as S from './sky.js?v=1';
+import * as S from './sky.js?v=2';
 import * as L from './launches.js?v=1';
 
 const $ = (s) => document.querySelector(s);

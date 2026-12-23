@@ -82,6 +82,24 @@ test('smoothBasis stays orthonormal and moves towards the new aim', () => {
   assert.ok(S.offAim(a.fwd, s) > 1 && S.offAim(c.fwd, s) > 1, 'between the two');
 });
 
+test('turning right brings something on the right to the centre, through the smoothing', () => {
+  for (const tilt of [90, 130]) {
+    // As the app does it: iPhone heading → basis → smoothing on every reading, turning clockwise from north to 20°.
+    let b = null; const xs = [];
+    const dir = S.enu(20, tilt - 90);
+    for (let heading = 0; heading <= 20; heading += 1) {
+      for (let i = 0; i < 20; i++) b = S.smoothBasis(b, S.cameraBasis(S.deviceMatrix(S.alphaFromCompass(heading), tilt, 0)), 0.3);
+      xs.push(S.project(dir, b, 400, 800, 64).x);
+      const raw = S.cameraBasis(S.deviceMatrix(S.alphaFromCompass(heading), tilt, 0));
+      assert.ok(S.dot(b.right, raw.right) > 0.99 && S.dot(b.up, raw.up) > 0.99, 'smoothing keeps left/right and up/down');
+    }
+    assert.ok(xs[0] > 250, 'starts on the right');
+    assert.ok(xs.every((x, i) => i === 0 || x < xs[i - 1]), 'drifts left all the way');
+    near(xs.at(-1), 200, 5);
+    assert.ok(S.pointer(S.enu(60, tilt - 90), b).x > 0, 'the arrow points right to something further right');
+  }
+});
+
 test('iPhone compass heading converts to absolute alpha', () => {
   assert.equal(S.alphaFromCompass(0), 0);
   assert.equal(S.alphaFromCompass(90), 270);
