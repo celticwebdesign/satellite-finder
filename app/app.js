@@ -2,6 +2,7 @@
 import * as sat from './vendor/satellite/index.js';
 import * as S from './sky.js?v=4';
 import * as L from './launches.js?v=1';
+import { photoFor, isRocketBody } from './photos.js?v=1';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -59,7 +60,7 @@ async function loadSats() {
       seen.add(o.NORAD_CAT_ID);
       try {
         const rec = sat.json2satrec(o);
-        if (!rec.error) sats.push({ id: o.NORAD_CAT_ID, name: NICE[o.NORAD_CAT_ID] || tidy(o.OBJECT_NAME), rec, group: groups[i] });
+        if (!rec.error) sats.push({ id: o.NORAD_CAT_ID, raw: String(o.OBJECT_NAME), name: NICE[o.NORAD_CAT_ID] || tidy(o.OBJECT_NAME), rec, group: groups[i] });
       } catch (e) { /* skip a bad record */ }
     }
   });
@@ -176,6 +177,24 @@ function renderPick() {
       <span class="sub">To find it, tap “Point at the sky” and follow the yellow arrow.</span>`
     : s ? `<b>${esc(s.name)}</b> <span class="muted">has gone below the horizon.</span>`
       : '<span class="muted">Tap a dot to see which satellite it is.</span>';
+  renderPhoto(s);
+}
+
+let photos = [], photoShown = null;
+async function loadPhotos() {
+  try { photos = await fetchJSON('data/photos.json'); photoShown = null; renderPick(); } catch (e) { console.warn('photos', e.message); }
+}
+/** The picked satellite's photo. Only redrawn when it changes, as the details above refresh every 2 seconds. */
+function renderPhoto(s) {
+  const id = s ? s.id : null;
+  if (id === photoShown) return;
+  photoShown = id;
+  const p = s && photoFor(photos, s.id, s.raw), box = $('#pickPhoto');
+  box.hidden = !s;
+  box.innerHTML = p ? `<img src="photos/${esc(p.k)}.jpg" alt="${esc(p.shows)}">
+      <figcaption>${esc(p.shows)}${isRocketBody(s.raw) ? '. One of its used stages is what’s still in orbit' : ''}.
+      <span class="sub">Picture: ${esc(p.by)}, <a href="${esc(p.page)}" target="_blank" rel="noopener">${esc(p.lic)}</a></span></figcaption>`
+    : s ? `<figcaption class="muted">No free photo found of this one${isRocketBody(s.raw) ? '. It’s a used rocket stage' : ''}.</figcaption>` : '';
 }
 
 let chartDots = []; // where each dot was last drawn, for taps
@@ -435,6 +454,7 @@ async function boot() {
     try { if ((await navigator.permissions.query({ name: 'geolocation' })).state === 'granted') useGps(); } catch { /* ask on a tap instead */ }
   }
   loadLaunches();
+  loadPhotos();
   $('#dataNote').textContent = 'Downloading orbits…';
   await loadSats();
   refresh(true);

@@ -17,6 +17,9 @@ while you can actually see them (sunlit satellite, dark sky).
   corrects them towards true north, so satellites don't wiggle. Tested in `tests/sky.test.mjs`.
 - **Sky map:** tap a dot (or a name in the list) to pick a satellite: it's ringed, its details show under the map, a dotted
   line shows its next 10 minutes, and the camera view's yellow arrow points to it. Tap it again to clear.
+- **Photos:** picking a satellite shows a picture of it, or of its type (most of the list is used rocket stages, so those show
+  the rocket). They're small copies from Wikimedia Commons, bundled in `app/photos/` with credits in `app/data/photos.json`,
+  so no other site learns what you tap. Rebuild or add more with `python3 tools/build_photos.py` (macOS).
 - **Rocket launches:** the next six launches worldwide from [Launch Library 2](https://thespacedevs.com/llapi)
   (The Space Devs, no key), with mission, rocket, provider, pad, status in plain words, a live countdown (only when the
   time is fixed to the hour or better and the status is Go/TBC/Hold), and a link to the webcast (official first, https only).
@@ -58,6 +61,7 @@ Phone compasses are often 5–15° out, especially near metal, cars or speakers.
 ```bash
 node tests/sky.test.mjs
 node tests/launches.test.mjs
+node tests/photos.test.mjs
 ```
 
 ## Data use
@@ -68,3 +72,4 @@ rounded to about 100 m, kept only on the phone, and never sent anywhere (place s
 ## Licence
 
 [MIT](LICENSE). The bundled satellite.js has its own MIT licence, in `app/vendor/satellite/LICENSE.txt`.
+The pictures in `app/photos/` are not covered by it: each keeps its own licence, listed in `app/data/photos.json`.

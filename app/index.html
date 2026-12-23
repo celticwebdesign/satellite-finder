@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="styles.css?v=3">
+<link rel="stylesheet" href="styles.css?v=4">
 </head>
 <body>
 <!-- Camera view: live video with satellites drawn over it -->
@@ -52,6 +52,7 @@
     <p id="skyNote" class="small muted"></p>
     <canvas id="chart" width="600" height="600" aria-label="Sky chart: the circle is the horizon, the middle is straight overhead, north at the top. The same satellites are in the list below."></canvas>
     <p id="pick" class="small pick"></p>
+    <figure id="pickPhoto" class="small" hidden></figure>
     <p class="small muted legend"><span class="dot vis"></span>Visible (sunlit, dark sky) <span class="dot lit"></span>Sunlit, sky too bright <span class="dot dim"></span>In Earth's shadow</p>
   </section>
 
@@ -85,10 +86,11 @@
   <footer class="small muted">
     Orbits from <a href="https://celestrak.org/" rel="noopener">CelesTrak</a>, worked out on your phone with
     <a href="https://github.com/shashwatak/satellite-js" rel="noopener">satellite.js</a> (MIT). Place search by Open-Meteo. Launches from <a href="https://thespacedevs.com/llapi" rel="noopener">Launch Library 2</a> (The Space Devs).
+    Pictures from Wikimedia Commons, credited under each one.
     Positions are good to a fraction of a degree for a few days after the orbit data is updated.
   </footer>
 </main>
 
-<script type="module" src="app.js?v=6"></script>
+<script type="module" src="app.js?v=7"></script>
 </body>
 </html>

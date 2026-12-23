@@ -26,6 +26,9 @@ input[type=search] { flex: 1; min-width: 0; font: inherit; color: var(--ink); ba
 input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }
 #chart { cursor: pointer; touch-action: manipulation; display: block; width: 100%; max-width: 420px; aspect-ratio: 1; margin: 6px auto; }
 .pick { text-align: center; min-height: 5.8em; margin: 4px 0 8px; } .pick .sub { display: block; color: var(--muted); }
+#pickPhoto { margin: 0 0 12px; text-align: center; }
+#pickPhoto img { display: block; max-width: 100%; height: 220px; margin: 0 auto 6px; border-radius: 10px; object-fit: contain; }
+#pickPhoto .sub { display: block; font-size: .78rem; color: var(--muted); }
 .legend { text-align: center; }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 4px 0 10px; vertical-align: middle; }
 .dot.vis { background: var(--vis); } .dot.lit { background: var(--lit); } .dot.dim { background: var(--dim); }
