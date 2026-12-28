@@ -1,4 +1,0 @@
-# Keeps this site out of Cloudflare's "Share site and page insights".
-# Other crawlers are not affected.
-User-agent: Cloudflare-Verifier
-Disallow: /
